@@ -1,0 +1,253 @@
+/* Cabeçalho, roteamento entre abas, eventos globais e inicialização */
+
+/* ================= RENDERIZAÇÃO ================= */
+function renderHeader() {
+  const nav = document.getElementById("navActions");
+  const user = getCurrentUser();
+  const mod = isModerator(user);
+
+  let html = "";
+  if (mod) {
+    html += `<button type="button" class="btn btn-mod btn-sm" id="btnAddBook">+ Adicionar livro</button>`;
+  }
+
+  if (user) {
+    html += `
+      <button type="button" class="btn btn-outline btn-sm" id="btnMyProfile">
+        <span>${escapeHtml(user.display_name)}</span>
+        ${mod ? `<span class="mod-tag">Mod</span>` : ""}
+      </button>
+      <button type="button" class="btn btn-ghost btn-sm" id="btnLogout">Sair</button>
+    `;
+  } else {
+    html += `<button type="button" class="btn btn-primary btn-sm" id="btnOpenLogin">Entrar com e-mail</button>`;
+  }
+
+  nav.innerHTML = html;
+
+  const addBtn = document.getElementById("btnAddBook");
+  if (addBtn) addBtn.addEventListener("click", () => openAddBookModal());
+
+  const myProfBtn = document.getElementById("btnMyProfile");
+  if (myProfBtn) {
+    myProfBtn.addEventListener("click", () => {
+      state.view = "profile";
+      state.activeProfileId = user.id;
+      render();
+    });
+  }
+
+  const logoutBtn = document.getElementById("btnLogout");
+  if (logoutBtn) logoutBtn.addEventListener("click", handleLogout);
+
+  const loginBtn = document.getElementById("btnOpenLogin");
+  if (loginBtn) loginBtn.addEventListener("click", () => openModal("loginModal"));
+
+  // Banner demo
+  const demoBanner = document.getElementById("demoBanner");
+  demoBanner.style.display = USE_SUPABASE ? "none" : "block";
+  if (!USE_SUPABASE) {
+    document.getElementById("btnQuickMod").classList.toggle("active", Boolean(user && user.id === "u_mod"));
+    document.getElementById("btnQuickReader").classList.toggle("active", Boolean(user && user.id === "u_clara"));
+  }
+
+  // Atualizar abas principais (Clube 2027 / Cronograma / Recomendações)
+  const clubCount = state.data.books.filter((b) => (b.section || "club") === "club").length;
+  const scheduleCount = (state.data.schedule || []).length;
+  const recsCount = state.data.books.filter((b) => b.section === "recommendations").length;
+  const tabClub = document.getElementById("tabClub");
+  const tabSchedule = document.getElementById("tabSchedule");
+  const tabRecs = document.getElementById("tabRecs");
+  if (tabClub && tabSchedule && tabRecs) {
+    tabClub.classList.toggle("active", state.view === "catalog" && state.activeTab === "club");
+    tabSchedule.classList.toggle("active", state.view === "catalog" && state.activeTab === "schedule");
+    tabRecs.classList.toggle("active", state.view === "catalog" && state.activeTab === "recommendations");
+    document.getElementById("tabClubCount").textContent = clubCount;
+    document.getElementById("tabScheduleCount").textContent = scheduleCount;
+    document.getElementById("tabRecsCount").textContent = recsCount;
+  }
+
+  const tabsFilters = document.getElementById("tabsFilters");
+  if (tabsFilters) {
+    const showFilters = state.view === "catalog" && (state.activeTab === "club" || state.activeTab === "recommendations");
+    tabsFilters.style.display = showFilters ? "flex" : "none";
+    const searchEl = document.getElementById("searchInput");
+    const sortEl = document.getElementById("sortSelect");
+    if (searchEl && searchEl.value !== state.search) searchEl.value = state.search;
+    if (sortEl && sortEl.value !== state.sort) sortEl.value = state.sort;
+  }
+
+  const tabMissionsBadge = document.getElementById("tabMissionsBadge");
+  if (tabMissionsBadge) {
+    const current = getCurrentUser();
+    const claimableCount = current ? getUserClaimableMissionsCount(current.id) : 0;
+    tabMissionsBadge.textContent = claimableCount;
+    tabMissionsBadge.style.display = claimableCount > 0 ? "inline-flex" : "none";
+  }
+}
+
+function render() {
+  renderHeader();
+  if (state.view === "book") {
+    renderBookDetail();
+  } else if (state.view === "profile") {
+    renderProfile();
+  } else {
+    renderCatalog();
+  }
+}
+
+/* ================= EVENTOS GLOBAIS ================= */
+document.getElementById("btnHome").addEventListener("click", () => {
+  state.view = "catalog";
+  state.activeTab = "club";
+  render();
+});
+
+document.querySelectorAll("[data-main-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    state.activeTab = btn.dataset.mainTab;
+    state.view = "catalog";
+    state.search = "";
+    render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+});
+
+document.getElementById("btnQuickMod").addEventListener("click", () => {
+  if (USE_SUPABASE) return;
+  state.data.currentUserId = "u_mod";
+  saveDemoState();
+  showToast("Modo Moderador ativado — você pode adicionar e editar livros.");
+  render();
+});
+
+document.getElementById("btnQuickReader").addEventListener("click", () => {
+  if (USE_SUPABASE) return;
+  state.data.currentUserId = "u_clara";
+  saveDemoState();
+  showToast("Logado como Clara Mendes (leitora comum).");
+  render();
+});
+
+document.getElementById("closeLoginModal").addEventListener("click", () => closeModal("loginModal"));
+document.getElementById("closeBookModal").addEventListener("click", () => closeModal("bookModal"));
+document.getElementById("closeProfileModal").addEventListener("click", () => closeModal("profileModal"));
+document.getElementById("closeUserBookModal").addEventListener("click", () => closeModal("userBookModal"));
+document.getElementById("closeRecBookModal").addEventListener("click", () => closeModal("recBookModal"));
+document.getElementById("closeStartDateModal").addEventListener("click", () => closeModal("startDateModal"));
+document.getElementById("closeReadingStatusModal").addEventListener("click", () => closeModal("readingStatusModal"));
+document.getElementById("closeScheduleModal").addEventListener("click", () => closeModal("scheduleModal"));
+document.getElementById("closeCoinConfigModal").addEventListener("click", () => closeModal("coinConfigModal"));
+document.getElementById("closeCoinsModal").addEventListener("click", () => closeModal("coinsModal"));
+document.getElementById("closeAnnouncementModal").addEventListener("click", () => closeModal("announcementModal"));
+document.getElementById("closeAnnouncementHistoryModal").addEventListener("click", () => closeModal("announcementHistoryModal"));
+document.getElementById("tabMissionsBtn").addEventListener("click", () => {
+  const current = getCurrentUser();
+  if (!current) {
+    showToast("Entre na sua conta para acompanhar e resgatar suas missões.");
+    openModal("loginModal");
+    return;
+  }
+  openMissionsDrawer(current.id);
+});
+document.getElementById("closeMissionsDrawer").addEventListener("click", closeMissionsDrawer);
+document.getElementById("missionsDrawerBackdrop").addEventListener("click", closeMissionsDrawer);
+document.getElementById("btnOpenMissionsManagerFromDrawer").addEventListener("click", openMissionsManagerModal);
+document.getElementById("closeMissionsManagerModal").addEventListener("click", () => closeModal("missionsManagerModal"));
+document.getElementById("btnResetMissionForm").addEventListener("click", resetMissionForm);
+document.getElementById("missionForm").addEventListener("submit", handleSaveMission);
+document.getElementById("missionMetricSelect").addEventListener("change", (e) => {
+  document.getElementById("missionGenreGroup").style.display = e.target.value === "genero" ? "block" : "none";
+});
+
+["loginModal", "bookModal", "profileModal", "userBookModal", "recBookModal", "startDateModal", "readingStatusModal", "scheduleModal", "coinConfigModal", "coinsModal", "announcementModal", "announcementHistoryModal", "missionsManagerModal"].forEach((id) => {
+  document.getElementById(id).addEventListener("click", (e) => {
+    if (e.target.id === id) closeModal(id);
+  });
+});
+
+document.querySelectorAll("[data-auth-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => setAuthMode(btn.dataset.authMode));
+});
+document.getElementById("loginForm").addEventListener("submit", handleLoginSubmit);
+document.getElementById("bookForm").addEventListener("submit", handleSaveBook);
+document.getElementById("profileForm").addEventListener("submit", handleSaveProfile);
+document.getElementById("userBookForm").addEventListener("submit", handleSaveUserBook);
+document.getElementById("recBookForm").addEventListener("submit", handleSaveRecBook);
+
+document.getElementById("btnUseTodayDate").addEventListener("click", () => {
+  const bookId = document.getElementById("startDateBookId").value;
+  const today = getTodayISO();
+  document.getElementById("startDateInput").value = today;
+  saveBookStartDate(bookId, today);
+});
+
+document.getElementById("btnClearStartDate").addEventListener("click", () => {
+  const bookId = document.getElementById("startDateBookId").value;
+  saveBookStartDate(bookId, null);
+});
+
+document.getElementById("startDateForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const bookId = document.getElementById("startDateBookId").value;
+  const val = document.getElementById("startDateInput").value || null;
+  saveBookStartDate(bookId, val);
+});
+
+document.getElementById("btnClearReadingStatus").addEventListener("click", () => {
+  const bookId = document.getElementById("readingStatusBookId").value;
+  saveBookReadingStatus(bookId, "");
+});
+
+document.getElementById("readingStatusForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const bookId = document.getElementById("readingStatusBookId").value;
+  const val = document.getElementById("readingStatusInput").value;
+  saveBookReadingStatus(bookId, val);
+});
+
+document.getElementById("scheduleForm").addEventListener("submit", handleSaveSchedule);
+document.getElementById("coinConfigForm").addEventListener("submit", handleSaveCoinConfig);
+document.getElementById("coinConfigImageUrl").addEventListener("input", updateCoinConfigPreview);
+document.getElementById("coinConfigName").addEventListener("input", updateCoinConfigPreview);
+
+document.getElementById("searchInput").addEventListener("input", (e) => {
+  state.search = e.target.value;
+  if (state.view === "catalog") renderCatalog();
+});
+
+document.getElementById("sortSelect").addEventListener("change", (e) => {
+  state.sort = e.target.value;
+  if (state.view === "catalog") renderCatalog();
+});
+
+document.getElementById("announcementForm").addEventListener("submit", handleSaveAnnouncement);
+document.getElementById("announcementHasCoin").addEventListener("change", (e) => {
+  document.getElementById("announcementCoinFields").style.display = e.target.checked ? "block" : "none";
+  updateAnnouncementCoinPreview();
+});
+document.getElementById("announcementCoinImage").addEventListener("input", updateAnnouncementCoinPreview);
+document.getElementById("announcementCoinName").addEventListener("input", updateAnnouncementCoinPreview);
+document.querySelectorAll("[data-ann-preset]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const hours = Number(btn.dataset.annPreset) || 24;
+    const target = new Date(Date.now() + hours * 60 * 60 * 1000);
+    document.getElementById("announcementExpiresInput").value = toLocalDatetimeInputValue(target);
+  });
+});
+
+/* ================= INICIALIZAÇÃO ================= */
+async function boot() {
+  if (USE_SUPABASE) {
+    const banner = document.getElementById("demoBanner");
+    if (banner) banner.style.display = "none";
+    setAuthMode("login");
+    await initSupabase();
+  } else {
+    loadDemoState();
+  }
+  render();
+}
+
+boot();
