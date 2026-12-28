@@ -872,7 +872,73 @@ async function handleRateBook(bookId, score) {
   render();
 }
 
-async function handlePostComment(bookId, body, parentId = null) {
+function renderCommentBodyHtml(comment, compact = false) {
+  const bodyHtml = escapeHtml((comment && comment.body) || "");
+  const cid = escapeHtml((comment && comment.id) || "");
+  const compactCls = compact ? " compact" : "";
+  if (comment && comment.has_spoiler) {
+    return `
+      <div class="comment-spoiler-box${compactCls}" data-spoiler-box="${cid}">
+        <span class="spoiler-revealed-tag">⚠️ Contém spoilers</span>
+        <div class="comment-body">${bodyHtml}</div>
+        <div class="spoiler-overlay">
+          <span class="spoiler-warning-label">⚠️ Contém spoilers</span>
+          <button type="button" class="btn btn-outline btn-sm spoiler-reveal-btn" data-reveal-spoiler="${cid}">Ver mesmo assim</button>
+        </div>
+      </div>
+    `;
+  }
+  return `
+    <div class="comment-body-wrap${compactCls}">
+      <div class="comment-body is-clamped" data-clamp-body="${cid}">${bodyHtml}</div>
+      <button type="button" class="btn-read-more" data-toggle-expand="${cid}" hidden>Ler mais</button>
+    </div>
+  `;
+}
+
+function attachCommentDisplayHandlers(container) {
+  if (!container) return;
+
+  container.querySelectorAll("[data-reveal-spoiler]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const box = btn.closest("[data-spoiler-box]");
+      if (box) box.classList.add("is-revealed");
+    });
+  });
+
+  container.querySelectorAll("[data-clamp-body]").forEach((bodyEl) => {
+    const cid = bodyEl.dataset.clampBody;
+    const toggleBtn = container.querySelector(`[data-toggle-expand="${CSS.escape(cid)}"]`);
+    if (!toggleBtn) return;
+
+    const checkOverflow = () => {
+      if (bodyEl.classList.contains("is-clamped")) {
+        toggleBtn.hidden = bodyEl.scrollHeight <= bodyEl.clientHeight + 2;
+      }
+    };
+
+    checkOverflow();
+    requestAnimationFrame(checkOverflow);
+
+    toggleBtn.addEventListener("click", () => {
+      const expanded = !bodyEl.classList.toggle("is-clamped");
+      toggleBtn.textContent = expanded ? "Ler menos" : "Ler mais";
+    });
+  });
+
+  container.querySelectorAll("[data-spoiler-switch]").forEach((input) => {
+    const label = input.closest(".spoiler-switch");
+    const textEl = label ? label.querySelector("[data-spoiler-switch-text]") : null;
+    const syncLabel = () => {
+      if (label) label.classList.toggle("is-on", input.checked);
+      if (textEl) textEl.textContent = input.checked ? "Com spoiler" : "Sem spoiler";
+    };
+    syncLabel();
+    input.addEventListener("change", syncLabel);
+  });
+}
+
+async function handlePostComment(bookId, body, parentId = null, hasSpoiler = false) {
   const book = state.data.books.find((b) => b.id === bookId);
   if (isBookLocked(book)) {
     showToast("Este livro está bloqueado pela moderação.");
@@ -887,13 +953,24 @@ async function handlePostComment(bookId, body, parentId = null) {
 
   const clean = body.trim();
   if (!clean) return;
+  const spoilerFlag = Boolean(hasSpoiler);
 
   if (USE_SUPABASE) {
-    const { error } = await state.supabase
+    let { error } = await state.supabase
       .from("comments")
-      .insert([{ book_id: bookId, user_id: user.id, parent_id: parentId, body: clean }]);
+      .insert([{ book_id: bookId, user_id: user.id, parent_id: parentId, body: clean, has_spoiler: spoilerFlag }]);
+    if (error && !spoilerFlag && /has_spoiler/i.test(error.message || "")) {
+      const retry = await state.supabase
+        .from("comments")
+        .insert([{ book_id: bookId, user_id: user.id, parent_id: parentId, body: clean }]);
+      error = retry.error;
+    }
     if (error) {
-      showToast("Erro ao publicar comentário: " + error.message);
+      if (/has_spoiler/i.test(error.message || "")) {
+        showToast("Falta criar a coluna has_spoiler na tabela comments do Supabase.");
+      } else {
+        showToast("Erro ao publicar comentário: " + error.message);
+      }
       return;
     }
     await fetchSupabaseData();
@@ -904,6 +981,7 @@ async function handlePostComment(bookId, body, parentId = null) {
       user_id: user.id,
       parent_id: parentId,
       body: clean,
+      has_spoiler: spoilerFlag,
       created_at: new Date().toISOString()
     });
     saveDemoState();
@@ -1351,9 +1429,16 @@ function renderBookDetail() {
               <textarea class="textarea" rows="2" required placeholder="Escreva sua resposta para ${escapeHtml(targetName)}...">${
                 prefillMention ? `@${escapeHtml(targetName)} ` : ""
               }</textarea>
-              <div style="display:flex; gap:0.5rem;">
-                <button type="submit" class="btn btn-primary btn-sm">Enviar resposta</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-cancel-reply>Cancelar</button>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
+                <div style="display:flex; gap:0.5rem;">
+                  <button type="submit" class="btn btn-primary btn-sm">Enviar resposta</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-cancel-reply>Cancelar</button>
+                </div>
+                <label class="spoiler-switch" title="Marcar resposta como contendo spoilers">
+                  <input type="checkbox" data-spoiler-switch data-reply-spoiler />
+                  <span class="spoiler-switch-track"><span class="spoiler-switch-thumb"></span></span>
+                  <span data-spoiler-switch-text>Sem spoiler</span>
+                </label>
               </div>
             </form>
           `;
@@ -1373,7 +1458,7 @@ function renderBookDetail() {
                           </button>
                           <span class="comment-date">${formatDate(rep.created_at)}</span>
                         </div>
-                        <div class="comment-body" style="margin-bottom:0">${escapeHtml(rep.body)}</div>
+                        ${renderCommentBodyHtml(rep, true)}
                         <div class="reply-actions">
                           ${!locked ? `<button type="button" class="btn btn-ghost btn-sm" data-start-reply="${escapeHtml(rep.id)}" data-root-id="${escapeHtml(c.id)}" data-reply-name="${escapeHtml(repAuthor.display_name)}">Responder</button>` : ""}
                           <button type="button" class="btn btn-ghost btn-sm" data-open-profile="${escapeHtml(rep.user_id)}">Ver perfil</button>
@@ -1419,7 +1504,7 @@ function renderBookDetail() {
                   <span class="comment-date">${formatDate(c.created_at)}</span>
                 </div>
               </div>
-              <div class="comment-body">${escapeHtml(c.body)}</div>
+              ${renderCommentBodyHtml(c, false)}
               <div class="comment-actions">
                 ${!locked ? `<button type="button" class="btn btn-ghost btn-sm" data-start-reply="${escapeHtml(c.id)}" data-root-id="${escapeHtml(c.id)}" data-reply-name="${escapeHtml(author.display_name)}">Responder</button>` : ""}
                 <button type="button" class="btn btn-ghost btn-sm" data-open-profile="${escapeHtml(c.user_id)}">Ver perfil</button>
@@ -1609,7 +1694,12 @@ function renderBookDetail() {
                 ? `
                   <form class="comment-form" id="newCommentForm">
                     <textarea class="textarea" id="newCommentBody" rows="3" required placeholder="Escreva sua resenha ou opinião sobre ${escapeHtml(book.title)}..."></textarea>
-                    <div style="display:flex; justify-content:flex-end;">
+                    <div class="comment-form-footer">
+                      <label class="spoiler-switch" title="Marcar se a sua resenha contém spoilers">
+                        <input type="checkbox" id="newCommentSpoiler" data-spoiler-switch />
+                        <span class="spoiler-switch-track"><span class="spoiler-switch-thumb"></span></span>
+                        <span data-spoiler-switch-text>Sem spoiler</span>
+                      </label>
                       <button type="submit" class="btn btn-primary">Publicar resenha</button>
                     </div>
                   </form>
@@ -1690,7 +1780,8 @@ function renderBookDetail() {
     newCommentForm.addEventListener("submit", (e) => {
       e.preventDefault();
       const body = document.getElementById("newCommentBody").value;
-      handlePostComment(book.id, body, null);
+      const spoilerEl = document.getElementById("newCommentSpoiler");
+      handlePostComment(book.id, body, null, Boolean(spoilerEl && spoilerEl.checked));
     });
   }
 
@@ -1747,9 +1838,12 @@ function renderBookDetail() {
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       const textarea = form.querySelector("textarea");
-      handlePostComment(book.id, textarea.value, form.dataset.replyForm);
+      const spoilerEl = form.querySelector("[data-reply-spoiler]");
+      handlePostComment(book.id, textarea.value, form.dataset.replyForm, Boolean(spoilerEl && spoilerEl.checked));
     });
   });
+
+  attachCommentDisplayHandlers(app);
 
   app.querySelectorAll("[data-open-profile]").forEach((btn) => {
     btn.addEventListener("click", () => {
