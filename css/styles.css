@@ -1472,14 +1472,123 @@ button {
   line-height: 1.4;
 }
 
+.personal-book-card .book-cover-banner {
+  height: 165px;
+  cursor: pointer;
+}
+
+.personal-book-title.clickable {
+  cursor: pointer;
+}
+
+.personal-book-title.clickable:hover {
+  color: var(--accent);
+}
+
 .personal-book-notes {
-  font-size: 0.87rem;
+  font-size: 0.88rem;
   color: var(--ink-soft);
   margin-top: 0.35rem;
-  padding-top: 0.55rem;
-  border-top: 1px solid var(--border);
-  white-space: pre-wrap;
   line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+
+.personal-book-readmore-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 0.25rem;
+}
+
+.ub-detail-modal {
+  max-width: 620px;
+}
+
+.ub-detail-hero {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 1.15rem;
+  align-items: start;
+  margin-bottom: 1.1rem;
+}
+
+.ub-detail-cover {
+  width: 140px;
+  height: 205px;
+  border-radius: var(--radius-sm);
+  background-size: cover;
+  background-position: center;
+  position: relative;
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  align-items: flex-end;
+  padding: 0.5rem;
+}
+
+.ub-detail-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(20, 17, 14, 0.72), rgba(20, 17, 14, 0.05));
+}
+
+.ub-detail-cover > * {
+  position: relative;
+  z-index: 1;
+}
+
+.ub-detail-title {
+  font-family: var(--font-serif);
+  font-size: 1.45rem;
+  line-height: 1.2;
+  color: var(--ink);
+  margin: 0.35rem 0 0.5rem;
+}
+
+.ub-detail-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.88rem;
+  color: var(--ink-soft);
+}
+
+.ub-detail-review-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 1rem 1.1rem;
+}
+
+.ub-detail-review-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+  margin-bottom: 0.45rem;
+}
+
+.ub-detail-review-text {
+  font-size: 0.94rem;
+  line-height: 1.65;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
+@media (max-width: 560px) {
+  .ub-detail-hero {
+    grid-template-columns: 1fr;
+  }
+  .ub-detail-cover {
+    width: 100%;
+    height: 170px;
+  }
 }
 
 .personal-book-actions {
