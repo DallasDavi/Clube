@@ -2397,3 +2397,203 @@ button {
   font-size: 0.7rem;
   font-weight: 700;
 }
+
+/* ================= SPOILERS E LER MAIS NOS COMENTÁRIOS ================= */
+.comment-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.spoiler-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  user-select: none;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+  padding: 0.3rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+
+.spoiler-switch:hover {
+  border-color: var(--accent);
+}
+
+.spoiler-switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.spoiler-switch-track {
+  position: relative;
+  width: 34px;
+  height: 19px;
+  border-radius: 999px;
+  background: #cfc6bc;
+  transition: background 0.2s ease;
+  flex-shrink: 0;
+}
+
+.spoiler-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  transition: transform 0.2s ease;
+}
+
+.spoiler-switch input:checked + .spoiler-switch-track {
+  background: #b84b2a;
+}
+
+.spoiler-switch input:checked + .spoiler-switch-track .spoiler-switch-thumb {
+  transform: translateX(15px);
+}
+
+.spoiler-switch.is-on {
+  border-color: rgba(184, 75, 42, 0.45);
+  background: rgba(184, 75, 42, 0.08);
+  color: #9e3819;
+}
+
+.comment-body-wrap {
+  margin-bottom: 0.65rem;
+}
+
+.comment-body-wrap.compact {
+  margin-bottom: 0.25rem;
+}
+
+.comment-body-wrap .comment-body {
+  margin-bottom: 0;
+}
+
+.comment-body.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.btn-read-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.35rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-read-more:hover {
+  text-decoration: underline;
+}
+
+.btn-read-more[hidden] {
+  display: none;
+}
+
+.comment-spoiler-box {
+  position: relative;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  min-height: 94px;
+  padding: 0.35rem 0.25rem;
+  margin-bottom: 0.65rem;
+}
+
+.comment-spoiler-box.compact {
+  margin-bottom: 0.25rem;
+}
+
+.comment-spoiler-box.is-revealed {
+  min-height: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+.comment-spoiler-box:not(.is-revealed) .comment-body {
+  filter: blur(6px);
+  opacity: 0.32;
+  user-select: none;
+  pointer-events: none;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-bottom: 0;
+}
+
+.spoiler-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.75rem;
+  text-align: center;
+  background: rgba(250, 247, 242, 0.58);
+  border: 1px dashed rgba(184, 75, 42, 0.45);
+  border-radius: var(--radius-sm);
+}
+
+.comment-spoiler-box.is-revealed .spoiler-overlay {
+  display: none;
+}
+
+.spoiler-warning-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #8f2f14;
+  background: rgba(255, 255, 255, 0.92);
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(32, 24, 18, 0.08);
+}
+
+.spoiler-reveal-btn {
+  background: #ffffff;
+  font-weight: 600;
+}
+
+.spoiler-revealed-tag {
+  display: none;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #9e3819;
+  background: rgba(184, 75, 42, 0.1);
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  margin-bottom: 0.4rem;
+}
+
+.comment-spoiler-box.is-revealed .spoiler-revealed-tag {
+  display: inline-flex;
+}
