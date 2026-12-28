@@ -531,7 +531,7 @@ function renderProfile() {
                             : ""
                         }
                       </div>
-                      <div class="comment-body" style="margin-bottom:0;">${escapeHtml(rev.body)}</div>
+                      ${renderCommentBodyHtml(rev, true)}
                     </div>
                   `
                 )
@@ -842,4 +842,6 @@ function renderProfile() {
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
   });
+
+  attachCommentDisplayHandlers(app);
 }
