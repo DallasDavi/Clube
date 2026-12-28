@@ -480,6 +480,68 @@ function openUserBookModal(userBook = null) {
   openModal("userBookModal");
 }
 
+function openUserBookDetailModal(ub, profile) {
+  if (!ub) return;
+  let backdrop = document.getElementById("userBookDetailModal");
+  if (!backdrop) {
+    backdrop = document.createElement("div");
+    backdrop.id = "userBookDetailModal";
+    backdrop.className = "modal-backdrop";
+    backdrop.innerHTML = `
+      <div class="modal ub-detail-modal" role="dialog" aria-modal="true" aria-labelledby="ubDetailTitle">
+        <div class="modal-header">
+          <h2 id="ubDetailHeaderTitle">Detalhes da leitura</h2>
+          <button type="button" class="modal-close" data-close-modal="userBookDetailModal" aria-label="Fechar">&times;</button>
+        </div>
+        <div id="ubDetailContent"></div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop || e.target.closest("[data-close-modal='userBookDetailModal']")) {
+        closeModal("userBookDetailModal");
+      }
+    });
+  }
+
+  const hasScore = ub.score !== null && ub.score !== undefined && ub.score !== "";
+  const ownerName = profile && profile.display_name ? profile.display_name : "Leitor";
+  const content = document.getElementById("ubDetailContent");
+  content.innerHTML = `
+    <div class="ub-detail-hero">
+      <div class="ub-detail-cover" style="${coverStyle(ub)}">
+        <span class="genre-tag">${escapeHtml(ub.genre || "Leitura pessoal")}</span>
+      </div>
+      <div>
+        <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+          <span class="mod-tag">Estante de ${escapeHtml(ownerName)}</span>
+          ${
+            hasScore
+              ? `<span class="score-badge ${Number(ub.score) === 11 ? "perfect" : ""}">Nota ${escapeHtml(ub.score)} / 11</span>`
+              : `<span class="score-badge">Sem nota</span>`
+          }
+        </div>
+        <h3 class="ub-detail-title" id="ubDetailTitle">${escapeHtml(ub.title)}</h3>
+        <div class="ub-detail-meta">
+          <span><strong>Autor(a):</strong> ${escapeHtml(ub.author || "—")}</span>
+          ${ub.publisher ? `<span><strong>Editora:</strong> ${escapeHtml(ub.publisher)}</span>` : ""}
+          ${ub.pages ? `<span><strong>Páginas:</strong> ${escapeHtml(ub.pages)}</span>` : ""}
+          <span><strong>Gênero:</strong> ${escapeHtml(ub.genre || "Leitura pessoal")}</span>
+        </div>
+      </div>
+    </div>
+    <div class="ub-detail-review-box">
+      <div class="ub-detail-review-label">Resenha / Anotações</div>
+      <div class="ub-detail-review-text">${
+        (ub.notes || "").trim()
+          ? escapeHtml(ub.notes)
+          : `<span style="color:var(--ink-muted);">Nenhuma resenha registrada para este livro.</span>`
+      }</div>
+    </div>
+  `;
+  openModal("userBookDetailModal");
+}
+
 function renderProfile() {
   const app = document.getElementById("app");
   const profile = getProfile(state.activeProfileId);
@@ -589,18 +651,23 @@ function renderProfile() {
           );
           return `
             <article class="personal-book-card">
-              <div class="personal-book-cover" style="${coverStyle(ub)}">
-                <span class="book-genre-pill">${escapeHtml(ub.genre || "Leitura pessoal")}</span>
-                ${
-                  hasScore
-                    ? `<span class="book-score-pill ${Number(ub.score) === 11 ? "perfect" : ""}">${escapeHtml(ub.score)} / 11</span>`
-                    : ""
-                }
+              <div class="book-cover-banner" style="${coverStyle(ub)}" data-open-ub-detail="${escapeHtml(ub.id)}" title="Abrir detalhes e resenha">
+                <div class="book-cover-meta">
+                  <span class="genre-tag">${escapeHtml(ub.genre || "Leitura pessoal")}</span>
+                  ${
+                    hasScore
+                      ? `<span class="score-badge ${Number(ub.score) === 11 ? "perfect" : ""}">${escapeHtml(ub.score)} / 11</span>`
+                      : ""
+                  }
+                </div>
               </div>
               <div class="personal-book-body">
-                <div class="personal-book-title">${escapeHtml(ub.title)}</div>
+                <div class="personal-book-title clickable" data-open-ub-detail="${escapeHtml(ub.id)}">${escapeHtml(ub.title)}</div>
                 <div class="personal-book-meta">${formatBookMeta(ub)}</div>
                 ${ub.notes ? `<div class="personal-book-notes">${escapeHtml(ub.notes)}</div>` : ""}
+                <div class="personal-book-readmore-row">
+                  <button type="button" class="btn-read-more" data-open-ub-detail="${escapeHtml(ub.id)}">Ler mais</button>
+                </div>
                 ${
                   isOwnProfile
                     ? `
@@ -832,6 +899,13 @@ function renderProfile() {
 
   app.querySelectorAll("[data-confirm-del-ub]").forEach((btn) => {
     btn.addEventListener("click", () => handleDeleteUserBook(btn.dataset.confirmDelUb));
+  });
+
+  app.querySelectorAll("[data-open-ub-detail]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const found = state.data.userBooks.find((u) => u.id === el.dataset.openUbDetail);
+      if (found) openUserBookDetailModal(found, profile);
+    });
   });
 
   app.querySelectorAll("[data-go-book]").forEach((btn) => {
