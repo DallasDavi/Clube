@@ -220,7 +220,7 @@ function normalizeGenre(raw) {
   if (low.includes("classic")) return "Clássico";
   if (low.includes("romanc")) return "Romance";
   if (low.includes("filosof")) return "Filosofia";
-  if (low.includes("manga") || low.includes("hq") || low.includes("quadrinho")) return "Mangá";
+  if (low.includes("manga") || low.includes("hq") || low.includes("quadrinho")) return "Mangá/Quadrinhos";
   if (low.includes("poes") || low.includes("poema")) return "Poesia";
   if (low.includes("infant")) return "Infantil";
   if (low.includes("mitolog")) return "Mitologia";
