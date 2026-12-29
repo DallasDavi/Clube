@@ -872,6 +872,116 @@ async function handleRateBook(bookId, score) {
   render();
 }
 
+const COMMENT_REACTIONS = [
+  { key: "love", emoji: "❤️", label: "Amei" },
+  { key: "agree", emoji: "🤝", label: "Concordo" },
+  { key: "disagree", emoji: "🤔", label: "Discordo" },
+  { key: "convinced", emoji: "👀", label: "Me convenceu" },
+  { key: "thoughtful", emoji: "💡", label: "Faz pensar" }
+];
+
+function renderCommentReactionsHtml(commentId) {
+  const user = getCurrentUser();
+  const all = (state.data.commentReactions || []).filter((r) => String(r.comment_id) === String(commentId));
+  return `
+    <div class="comment-reactions-bar" data-reactions-for="${escapeHtml(commentId)}">
+      ${COMMENT_REACTIONS.map((rx) => {
+        const matches = all.filter((r) => r.reaction === rx.key);
+        const count = matches.length;
+        const active = Boolean(user && matches.some((r) => String(r.user_id) === String(user.id)));
+        const names = matches
+          .map((r) => {
+            const p = getProfile(r.user_id);
+            return p ? p.display_name : "";
+          })
+          .filter(Boolean);
+        const titleText = names.length ? `${rx.label}: ${names.join(", ")}` : rx.label;
+        return `
+          <button type="button" class="reaction-pill ${active ? "active" : ""}" data-react-comment="${escapeHtml(commentId)}" data-react-key="${rx.key}" title="${escapeHtml(titleText)}">
+            <span class="reaction-pill-emoji">${rx.emoji}</span>
+            <span>${rx.label}</span>
+            ${count > 0 ? `<span class="reaction-pill-count">${count}</span>` : ""}
+          </button>
+        `;
+      }).join("")}
+    </div>
+  `;
+}
+
+async function handleToggleCommentReaction(commentId, reactionKey) {
+  const user = getCurrentUser();
+  if (!user) {
+    openModal("loginModal");
+    showToast("Entre com seu e-mail para reagir aos comentários.");
+    return;
+  }
+
+  if (!Array.isArray(state.data.commentReactions)) state.data.commentReactions = [];
+  const existing = state.data.commentReactions.find(
+    (r) => String(r.comment_id) === String(commentId) && String(r.user_id) === String(user.id) && r.reaction === reactionKey
+  );
+  const oppositeKey = reactionKey === "agree" ? "disagree" : reactionKey === "disagree" ? "agree" : null;
+  const oppositeExisting = oppositeKey
+    ? state.data.commentReactions.find(
+        (r) => String(r.comment_id) === String(commentId) && String(r.user_id) === String(user.id) && r.reaction === oppositeKey
+      )
+    : null;
+
+  if (USE_SUPABASE) {
+    if (existing) {
+      const { error } = await state.supabase
+        .from("comment_reactions")
+        .delete()
+        .eq("comment_id", commentId)
+        .eq("user_id", user.id)
+        .eq("reaction", reactionKey);
+      if (error) {
+        showToast("Erro ao remover reação: " + error.message);
+        return;
+      }
+    } else {
+      if (oppositeExisting) {
+        await state.supabase
+          .from("comment_reactions")
+          .delete()
+          .eq("comment_id", commentId)
+          .eq("user_id", user.id)
+          .eq("reaction", oppositeKey);
+      }
+      const { error } = await state.supabase
+        .from("comment_reactions")
+        .insert([{ comment_id: commentId, user_id: user.id, reaction: reactionKey }]);
+      if (error) {
+        if (/comment_reactions/i.test(error.message || "")) {
+          showToast("Falta criar a tabela comment_reactions no Supabase.");
+        } else {
+          showToast("Erro ao registrar reação: " + error.message);
+        }
+        return;
+      }
+    }
+    await fetchSupabaseData();
+  } else {
+    if (existing) {
+      state.data.commentReactions = state.data.commentReactions.filter((r) => r !== existing);
+    } else {
+      if (oppositeExisting) {
+        state.data.commentReactions = state.data.commentReactions.filter((r) => r !== oppositeExisting);
+      }
+      state.data.commentReactions.push({
+        id: "rx_" + Date.now(),
+        comment_id: commentId,
+        user_id: user.id,
+        reaction: reactionKey,
+        created_at: new Date().toISOString()
+      });
+    }
+    saveDemoState();
+  }
+
+  render({ skipUrlSync: true });
+}
+
 function renderCommentBodyHtml(comment, compact = false) {
   const bodyHtml = escapeHtml((comment && comment.body) || "");
   const cid = escapeHtml((comment && comment.id) || "");
@@ -935,6 +1045,12 @@ function attachCommentDisplayHandlers(container) {
     };
     syncLabel();
     input.addEventListener("change", syncLabel);
+  });
+
+  container.querySelectorAll("[data-react-comment]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      handleToggleCommentReaction(btn.dataset.reactComment, btn.dataset.reactKey);
+    });
   });
 }
 
@@ -1459,6 +1575,7 @@ function renderBookDetail() {
                           <span class="comment-date">${formatDate(rep.created_at)}</span>
                         </div>
                         ${renderCommentBodyHtml(rep, true)}
+                        ${renderCommentReactionsHtml(rep.id)}
                         <div class="reply-actions">
                           ${!locked ? `<button type="button" class="btn btn-ghost btn-sm" data-start-reply="${escapeHtml(rep.id)}" data-root-id="${escapeHtml(c.id)}" data-reply-name="${escapeHtml(repAuthor.display_name)}">Responder</button>` : ""}
                           <button type="button" class="btn btn-ghost btn-sm" data-open-profile="${escapeHtml(rep.user_id)}">Ver perfil</button>
@@ -1505,6 +1622,7 @@ function renderBookDetail() {
                 </div>
               </div>
               ${renderCommentBodyHtml(c, false)}
+              ${renderCommentReactionsHtml(c.id)}
               <div class="comment-actions">
                 ${!locked ? `<button type="button" class="btn btn-ghost btn-sm" data-start-reply="${escapeHtml(c.id)}" data-root-id="${escapeHtml(c.id)}" data-reply-name="${escapeHtml(author.display_name)}">Responder</button>` : ""}
                 <button type="button" class="btn btn-ghost btn-sm" data-open-profile="${escapeHtml(c.user_id)}">Ver perfil</button>
