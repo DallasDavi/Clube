@@ -3311,3 +3311,107 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+/* ================= PERFIL COMPACTO (6 MINI-CARDS + COLECIONÁVEIS INTEGRADOS) ================= */
+.profile-top-grid .profile-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 1.05rem;
+  flex-wrap: nowrap;
+  padding: 1.25rem 1.35rem;
+}
+
+.profile-bio-text {
+  color: var(--ink-muted);
+  margin-top: 0.25rem;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  max-width: 620px;
+}
+
+.profile-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+  width: 100%;
+}
+
+.profile-stat-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.65rem 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+  min-width: 0;
+}
+
+.profile-stat-card .stat-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-stat-card .stat-value {
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.profile-stat-card .stat-value.is-text {
+  font-size: 1.02rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-stat-card .stat-value.is-compact {
+  font-size: 1.15rem;
+}
+
+.profile-stat-unit {
+  font-family: var(--font-sans, inherit);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.profile-stat-sub {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-coins-inline {
+  border-top: 1px solid var(--border);
+  padding-top: 0.9rem;
+  cursor: pointer;
+  border-radius: 8px;
+  transition: opacity 0.15s ease;
+}
+
+.profile-coins-inline .profile-coins-header {
+  margin-bottom: 0.6rem;
+}
+
+.profile-coins-inline:hover .profile-coins-cta {
+  text-decoration: underline;
+}
+
+@media (max-width: 640px) {
+  .profile-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
