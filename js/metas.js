@@ -239,6 +239,8 @@ function attachProfileGoalsCalendarHandlers(app, profile) {
 
 /* ================= PAINEL LATERAL DE METAS ================= */
 function ensureGoalsDrawerDom() {
+  const toastEl = document.getElementById("toast");
+  if (toastEl) toastEl.style.zIndex = "200";
   if (document.getElementById("goalsDrawer")) return;
 
   const backdrop = document.createElement("div");
@@ -301,122 +303,186 @@ function closeGoalsDrawer() {
   if (d) d.classList.remove("open");
 }
 
+function showGoalFormError(message) {
+  const box = document.getElementById("goalFormError");
+  if (box) {
+    box.textContent = message;
+    box.style.display = "block";
+  }
+  showToast(message);
+}
+
+function clearGoalFormError() {
+  const box = document.getElementById("goalFormError");
+  if (box) {
+    box.textContent = "";
+    box.style.display = "none";
+  }
+}
+
+function formatGoalSupabaseError(error, fallbackPrefix) {
+  const msg = (error && (error.message || error.details || error.hint)) ? String(error.message || error.details || error.hint) : "erro desconhecido";
+  const code = error && error.code ? String(error.code) : "";
+  if (/user_goals|goal_completions|Could not find the table|does not exist/i.test(msg) || code === "42P01" || code === "PGRST205") {
+    return "As tabelas de metas (user_goals / goal_completions) ainda não foram criadas no Supabase. Rode o SQL no SQL Editor do Supabase.";
+  }
+  return `${fallbackPrefix}: ${msg}`;
+}
+
 async function handleSaveGoal(e) {
   e.preventDefault();
+  clearGoalFormError();
+
   const user = getCurrentUser();
-  if (!user) return;
-
-  const editId = document.getElementById("goalEditId").value;
-  const title = document.getElementById("goalTitleInput").value.trim();
-  const period = document.getElementById("goalPeriodSelect").value;
-  const goal_type = document.getElementById("goalTypeSelect").value;
-  const custom_unit = goal_type === "other" ? document.getElementById("goalCustomUnitInput").value.trim() : "";
-  const target = Math.max(1, Number(document.getElementById("goalTargetInput").value) || 1);
-  const current_progress = Math.max(0, Number(document.getElementById("goalProgressInput").value) || 0);
-  const is_public = document.getElementById("goalPublicCheckbox").checked;
-
-  if (!title) return;
-
-  const periodKey = getGoalPeriodKey(period);
-  const payload = {
-    user_id: user.id,
-    title,
-    period,
-    goal_type,
-    custom_unit: custom_unit || null,
-    target,
-    current_progress,
-    progress_period_key: periodKey,
-    is_public
-  };
-
-  let savedGoalId = editId || null;
-
-  if (USE_SUPABASE) {
-    if (editId) {
-      const { error } = await state.supabase
-        .from("user_goals")
-        .update(payload)
-        .eq("id", editId)
-        .eq("user_id", user.id);
-      if (error) {
-        showToast("Erro ao salvar meta: " + error.message);
-        return;
-      }
-    } else {
-      const { data, error } = await state.supabase
-        .from("user_goals")
-        .insert([payload])
-        .select("id")
-        .single();
-      if (error) {
-        if (/user_goals/i.test(error.message || "")) {
-          showToast("Falta criar a tabela user_goals no Supabase.");
-        } else {
-          showToast("Erro ao criar meta: " + error.message);
-        }
-        return;
-      }
-      savedGoalId = data ? data.id : null;
-    }
-
-    if (savedGoalId && current_progress >= target) {
-      await state.supabase
-        .from("goal_completions")
-        .upsert([{ goal_id: savedGoalId, user_id: user.id, completed_date: getTodayISO() }], { onConflict: "goal_id,completed_date" });
-    }
-    await fetchSupabaseData();
-  } else {
-    if (!Array.isArray(state.data.userGoals)) state.data.userGoals = [];
-    if (!Array.isArray(state.data.goalCompletions)) state.data.goalCompletions = [];
-    if (editId) {
-      const idx = state.data.userGoals.findIndex((g) => g.id === editId);
-      if (idx !== -1) state.data.userGoals[idx] = { ...state.data.userGoals[idx], ...payload };
-    } else {
-      savedGoalId = "g_" + Date.now();
-      state.data.userGoals.push({ id: savedGoalId, ...payload, created_at: new Date().toISOString() });
-    }
-    if (savedGoalId && current_progress >= target) {
-      const today = getTodayISO();
-      const exists = state.data.goalCompletions.some((c) => c.goal_id === savedGoalId && c.completed_date === today);
-      if (!exists) {
-        state.data.goalCompletions.push({ id: "gc_" + Date.now(), goal_id: savedGoalId, user_id: user.id, completed_date: today });
-      }
-    }
-    saveDemoState();
+  if (!user) {
+    showGoalFormError("Você precisa estar logado para salvar uma meta.");
+    return;
   }
 
-  state.goalFormOpen = false;
-  state.editingGoalId = null;
-  showToast(editId ? "Meta atualizada!" : "Meta criada!");
-  renderGoalsDrawer();
-  render({ skipUrlSync: true });
+  const editIdEl = document.getElementById("goalEditId");
+  const titleEl = document.getElementById("goalTitleInput");
+  const periodEl = document.getElementById("goalPeriodSelect");
+  const typeEl = document.getElementById("goalTypeSelect");
+  const customUnitEl = document.getElementById("goalCustomUnitInput");
+  const targetEl = document.getElementById("goalTargetInput");
+  const progressEl = document.getElementById("goalProgressInput");
+  const publicEl = document.getElementById("goalPublicCheckbox");
+  const submitBtn = document.getElementById("btnSaveGoalSubmit");
+
+  const editId = editIdEl ? editIdEl.value : "";
+  const title = titleEl ? titleEl.value.trim() : "";
+  const period = periodEl ? periodEl.value : "daily";
+  const goal_type = typeEl ? typeEl.value : "pages";
+  const custom_unit = goal_type === "other" && customUnitEl ? customUnitEl.value.trim() : "";
+  const target = Math.max(1, Number(targetEl ? targetEl.value : 1) || 1);
+  const current_progress = Math.max(0, Number(progressEl ? progressEl.value : 0) || 0);
+  const is_public = publicEl ? publicEl.checked : true;
+
+  if (!title) {
+    showGoalFormError("Informe um nome para a meta.");
+    if (titleEl) titleEl.focus();
+    return;
+  }
+
+  const originalBtnText = submitBtn ? submitBtn.textContent : "";
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Salvando...";
+  }
+
+  try {
+    const periodKey = getGoalPeriodKey(period);
+    const payload = {
+      user_id: user.id,
+      title,
+      period,
+      goal_type,
+      custom_unit: custom_unit || null,
+      target,
+      current_progress,
+      progress_period_key: periodKey,
+      is_public
+    };
+
+    let savedGoalId = editId || null;
+
+    if (USE_SUPABASE) {
+      if (editId) {
+        const { error } = await state.supabase
+          .from("user_goals")
+          .update(payload)
+          .eq("id", editId)
+          .eq("user_id", user.id);
+        if (error) {
+          showGoalFormError(formatGoalSupabaseError(error, "Erro ao salvar meta"));
+          return;
+        }
+      } else {
+        const { data, error } = await state.supabase
+          .from("user_goals")
+          .insert([payload])
+          .select("id");
+        if (error) {
+          showGoalFormError(formatGoalSupabaseError(error, "Erro ao criar meta"));
+          return;
+        }
+        savedGoalId = Array.isArray(data) && data[0] ? data[0].id : (data && data.id ? data.id : null);
+      }
+
+      if (savedGoalId && current_progress >= target) {
+        const { error: compErr } = await state.supabase
+          .from("goal_completions")
+          .upsert([{ goal_id: savedGoalId, user_id: user.id, completed_date: getTodayISO() }], { onConflict: "goal_id,completed_date" });
+        if (compErr) {
+          console.warn("Aviso ao registrar conclusão de meta:", compErr);
+        }
+      }
+      await fetchSupabaseData();
+    } else {
+      if (!Array.isArray(state.data.userGoals)) state.data.userGoals = [];
+      if (!Array.isArray(state.data.goalCompletions)) state.data.goalCompletions = [];
+      if (editId) {
+        const idx = state.data.userGoals.findIndex((g) => g.id === editId);
+        if (idx !== -1) state.data.userGoals[idx] = { ...state.data.userGoals[idx], ...payload };
+      } else {
+        savedGoalId = "g_" + Date.now();
+        state.data.userGoals.push({ id: savedGoalId, ...payload, created_at: new Date().toISOString() });
+      }
+      if (savedGoalId && current_progress >= target) {
+        const today = getTodayISO();
+        const exists = state.data.goalCompletions.some((c) => c.goal_id === savedGoalId && c.completed_date === today);
+        if (!exists) {
+          state.data.goalCompletions.push({ id: "gc_" + Date.now(), goal_id: savedGoalId, user_id: user.id, completed_date: today });
+        }
+      }
+      saveDemoState();
+    }
+
+    state.goalFormOpen = false;
+    state.editingGoalId = null;
+    showToast(editId ? "Meta atualizada!" : "Meta criada!");
+    renderGoalsDrawer();
+    render({ skipUrlSync: true });
+  } catch (err) {
+    console.error("Erro inesperado ao salvar meta:", err);
+    showGoalFormError("Erro ao salvar meta: " + (err && err.message ? err.message : String(err)));
+  } finally {
+    if (submitBtn && document.body.contains(submitBtn)) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = originalBtnText || (editId ? "Salvar alterações" : "Salvar meta");
+    }
+  }
 }
 
 async function handleDeleteGoal(goalId) {
   const user = getCurrentUser();
   if (!user || !goalId) return;
 
-  if (USE_SUPABASE) {
-    const { error } = await state.supabase
-      .from("user_goals")
-      .delete()
-      .eq("id", goalId)
-      .eq("user_id", user.id);
-    if (error) {
-      showToast("Erro ao excluir meta: " + error.message);
-      return;
+  try {
+    if (USE_SUPABASE) {
+      const { error } = await state.supabase
+        .from("user_goals")
+        .delete()
+        .eq("id", goalId)
+        .eq("user_id", user.id);
+      if (error) {
+        showToast(formatGoalSupabaseError(error, "Erro ao excluir meta"));
+        return;
+      }
+      await fetchSupabaseData();
+    } else {
+      state.data.userGoals = (state.data.userGoals || []).filter((g) => g.id !== goalId);
+      state.data.goalCompletions = (state.data.goalCompletions || []).filter((c) => c.goal_id !== goalId);
+      saveDemoState();
     }
-    await fetchSupabaseData();
-  } else {
-    state.data.userGoals = (state.data.userGoals || []).filter((g) => g.id !== goalId);
-    state.data.goalCompletions = (state.data.goalCompletions || []).filter((c) => c.goal_id !== goalId);
-    saveDemoState();
-  }
 
-  showToast("Meta removida.");
-  renderGoalsDrawer();
-  render({ skipUrlSync: true });
+    showToast("Meta removida.");
+    renderGoalsDrawer();
+    render({ skipUrlSync: true });
+  } catch (err) {
+    console.error("Erro ao excluir meta:", err);
+    showToast("Erro ao excluir meta: " + (err && err.message ? err.message : String(err)));
+  }
 }
 
 async function handleToggleGoalCompleted(goalId) {
@@ -430,60 +496,64 @@ async function handleToggleGoalCompleted(goalId) {
   const alreadyDone = isGoalCompletedForCurrentPeriod(goal);
   const target = Math.max(1, Number(goal.target) || 1);
 
-  if (USE_SUPABASE) {
-    if (alreadyDone) {
-      // Remove conclusão do período atual
-      const toRemove = (state.data.goalCompletions || []).filter((c) => {
-        if (String(c.goal_id) !== String(goal.id)) return false;
-        if (goal.period === "daily") return String(c.completed_date).slice(0, 10) === periodKey;
-        if (goal.period === "monthly") return String(c.completed_date).slice(0, 7) === periodKey;
-        return String(c.completed_date).slice(0, 4) === periodKey;
-      });
-      for (const item of toRemove) {
-        await state.supabase.from("goal_completions").delete().eq("id", item.id).eq("user_id", user.id);
+  try {
+    if (USE_SUPABASE) {
+      if (alreadyDone) {
+        const toRemove = (state.data.goalCompletions || []).filter((c) => {
+          if (String(c.goal_id) !== String(goal.id)) return false;
+          if (goal.period === "daily") return String(c.completed_date).slice(0, 10) === periodKey;
+          if (goal.period === "monthly") return String(c.completed_date).slice(0, 7) === periodKey;
+          return String(c.completed_date).slice(0, 4) === periodKey;
+        });
+        for (const item of toRemove) {
+          await state.supabase.from("goal_completions").delete().eq("id", item.id).eq("user_id", user.id);
+        }
+        await state.supabase
+          .from("user_goals")
+          .update({ current_progress: 0, progress_period_key: periodKey })
+          .eq("id", goal.id)
+          .eq("user_id", user.id);
+      } else {
+        const { error } = await state.supabase
+          .from("goal_completions")
+          .upsert([{ goal_id: goal.id, user_id: user.id, completed_date: today }], { onConflict: "goal_id,completed_date" });
+        if (error) {
+          showToast(formatGoalSupabaseError(error, "Erro ao marcar meta como cumprida"));
+          return;
+        }
+        await state.supabase
+          .from("user_goals")
+          .update({ current_progress: target, progress_period_key: periodKey })
+          .eq("id", goal.id)
+          .eq("user_id", user.id);
       }
-      await state.supabase
-        .from("user_goals")
-        .update({ current_progress: 0, progress_period_key: periodKey })
-        .eq("id", goal.id)
-        .eq("user_id", user.id);
+      await fetchSupabaseData();
     } else {
-      const { error } = await state.supabase
-        .from("goal_completions")
-        .upsert([{ goal_id: goal.id, user_id: user.id, completed_date: today }], { onConflict: "goal_id,completed_date" });
-      if (error) {
-        showToast("Erro ao marcar meta como cumprida: " + error.message);
-        return;
+      if (!Array.isArray(state.data.goalCompletions)) state.data.goalCompletions = [];
+      if (alreadyDone) {
+        state.data.goalCompletions = state.data.goalCompletions.filter((c) => {
+          if (String(c.goal_id) !== String(goal.id)) return true;
+          if (goal.period === "daily") return String(c.completed_date).slice(0, 10) !== periodKey;
+          if (goal.period === "monthly") return String(c.completed_date).slice(0, 7) !== periodKey;
+          return String(c.completed_date).slice(0, 4) !== periodKey;
+        });
+        goal.current_progress = 0;
+        goal.progress_period_key = periodKey;
+      } else {
+        state.data.goalCompletions.push({ id: "gc_" + Date.now(), goal_id: goal.id, user_id: user.id, completed_date: today });
+        goal.current_progress = target;
+        goal.progress_period_key = periodKey;
       }
-      await state.supabase
-        .from("user_goals")
-        .update({ current_progress: target, progress_period_key: periodKey })
-        .eq("id", goal.id)
-        .eq("user_id", user.id);
+      saveDemoState();
     }
-    await fetchSupabaseData();
-  } else {
-    if (!Array.isArray(state.data.goalCompletions)) state.data.goalCompletions = [];
-    if (alreadyDone) {
-      state.data.goalCompletions = state.data.goalCompletions.filter((c) => {
-        if (String(c.goal_id) !== String(goal.id)) return true;
-        if (goal.period === "daily") return String(c.completed_date).slice(0, 10) !== periodKey;
-        if (goal.period === "monthly") return String(c.completed_date).slice(0, 7) !== periodKey;
-        return String(c.completed_date).slice(0, 4) !== periodKey;
-      });
-      goal.current_progress = 0;
-      goal.progress_period_key = periodKey;
-    } else {
-      state.data.goalCompletions.push({ id: "gc_" + Date.now(), goal_id: goal.id, user_id: user.id, completed_date: today });
-      goal.current_progress = target;
-      goal.progress_period_key = periodKey;
-    }
-    saveDemoState();
-  }
 
-  showToast(alreadyDone ? "Validação desmarcada." : `🎉 Meta "${goal.title}" cumprida!`);
-  renderGoalsDrawer();
-  render({ skipUrlSync: true });
+    showToast(alreadyDone ? "Validação desmarcada." : `🎉 Meta "${goal.title}" cumprida!`);
+    renderGoalsDrawer();
+    render({ skipUrlSync: true });
+  } catch (err) {
+    console.error("Erro ao validar meta:", err);
+    showToast("Erro ao validar meta: " + (err && err.message ? err.message : String(err)));
+  }
 }
 
 async function handleIncrementGoalProgress(goalId, delta) {
@@ -498,39 +568,44 @@ async function handleIncrementGoalProgress(goalId, delta) {
   const target = Math.max(1, Number(goal.target) || 1);
   const today = getTodayISO();
 
-  if (USE_SUPABASE) {
-    const { error } = await state.supabase
-      .from("user_goals")
-      .update({ current_progress: nextVal, progress_period_key: periodKey })
-      .eq("id", goal.id)
-      .eq("user_id", user.id);
-    if (error) {
-      showToast("Erro ao atualizar progresso: " + error.message);
-      return;
-    }
-    if (nextVal >= target) {
-      await state.supabase
-        .from("goal_completions")
-        .upsert([{ goal_id: goal.id, user_id: user.id, completed_date: today }], { onConflict: "goal_id,completed_date" });
-    }
-    await fetchSupabaseData();
-  } else {
-    goal.current_progress = nextVal;
-    goal.progress_period_key = periodKey;
-    if (nextVal >= target) {
-      if (!Array.isArray(state.data.goalCompletions)) state.data.goalCompletions = [];
-      if (!state.data.goalCompletions.some((c) => c.goal_id === goal.id && c.completed_date === today)) {
-        state.data.goalCompletions.push({ id: "gc_" + Date.now(), goal_id: goal.id, user_id: user.id, completed_date: today });
+  try {
+    if (USE_SUPABASE) {
+      const { error } = await state.supabase
+        .from("user_goals")
+        .update({ current_progress: nextVal, progress_period_key: periodKey })
+        .eq("id", goal.id)
+        .eq("user_id", user.id);
+      if (error) {
+        showToast(formatGoalSupabaseError(error, "Erro ao atualizar progresso"));
+        return;
       }
+      if (nextVal >= target) {
+        await state.supabase
+          .from("goal_completions")
+          .upsert([{ goal_id: goal.id, user_id: user.id, completed_date: today }], { onConflict: "goal_id,completed_date" });
+      }
+      await fetchSupabaseData();
+    } else {
+      goal.current_progress = nextVal;
+      goal.progress_period_key = periodKey;
+      if (nextVal >= target) {
+        if (!Array.isArray(state.data.goalCompletions)) state.data.goalCompletions = [];
+        if (!state.data.goalCompletions.some((c) => c.goal_id === goal.id && c.completed_date === today)) {
+          state.data.goalCompletions.push({ id: "gc_" + Date.now(), goal_id: goal.id, user_id: user.id, completed_date: today });
+        }
+      }
+      saveDemoState();
     }
-    saveDemoState();
-  }
 
-  if (currentVal < target && nextVal >= target) {
-    showToast(`🎉 Meta "${goal.title}" batida!`);
+    if (currentVal < target && nextVal >= target) {
+      showToast(`🎉 Meta "${goal.title}" batida!`);
+    }
+    renderGoalsDrawer();
+    render({ skipUrlSync: true });
+  } catch (err) {
+    console.error("Erro ao atualizar progresso:", err);
+    showToast("Erro ao atualizar progresso: " + (err && err.message ? err.message : String(err)));
   }
-  renderGoalsDrawer();
-  render({ skipUrlSync: true });
 }
 
 function renderGoalsDrawer() {
@@ -608,8 +683,9 @@ function renderGoalsDrawer() {
           <input type="checkbox" id="goalPublicCheckbox" ${!editingGoal || editingGoal.is_public !== false ? "checked" : ""} />
           <span>Meta <strong>pública</strong> (visível no meu perfil e calendário para outros leitores)</span>
         </label>
+        <div id="goalFormError" style="display:none; margin-bottom:0.7rem; padding:0.55rem 0.7rem; border-radius:8px; background:rgba(166,58,43,0.1); border:1px solid rgba(166,58,43,0.35); color:var(--danger); font-size:0.8rem; line-height:1.4;"></div>
         <div style="display:flex; gap:0.5rem;">
-          <button type="submit" class="btn btn-primary btn-sm" style="flex:1;">${editingGoal ? "Salvar alterações" : "Salvar meta"}</button>
+          <button type="submit" id="btnSaveGoalSubmit" class="btn btn-primary btn-sm" style="flex:1;">${editingGoal ? "Salvar alterações" : "Salvar meta"}</button>
           <button type="button" class="btn btn-outline btn-sm" id="btnCancelGoalForm">Cancelar</button>
         </div>
       </form>
