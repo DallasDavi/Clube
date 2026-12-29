@@ -289,7 +289,8 @@ document.getElementById("btnQuickReader").addEventListener("click", () => {
 document.getElementById("closeLoginModal").addEventListener("click", () => closeModal("loginModal"));
 document.getElementById("closeBookModal").addEventListener("click", () => closeModal("bookModal"));
 document.getElementById("closeProfileModal").addEventListener("click", () => closeModal("profileModal"));
-document.getElementById("closeAccountModal").addEventListener("click", () => closeModal("accountModal"));
+const closeAccountModalBtn = document.getElementById("closeAccountModal");
+if (closeAccountModalBtn) closeAccountModalBtn.addEventListener("click", () => closeModal("accountModal"));
 document.getElementById("closeUserBookModal").addEventListener("click", () => closeModal("userBookModal"));
 document.getElementById("closeRecBookModal").addEventListener("click", () => closeModal("recBookModal"));
 document.getElementById("closeStartDateModal").addEventListener("click", () => closeModal("startDateModal"));
@@ -331,9 +332,12 @@ document.getElementById("missionMetricSelect").addEventListener("change", (e) =>
 });
 
 ["loginModal", "bookModal", "profileModal", "accountModal", "userBookModal", "recBookModal", "startDateModal", "readingStatusModal", "scheduleModal", "coinConfigModal", "coinsModal", "announcementModal", "announcementHistoryModal", "missionsManagerModal"].forEach((id) => {
-  document.getElementById(id).addEventListener("click", (e) => {
-    if (e.target.id === id) closeModal(id);
-  });
+  const modalEl = document.getElementById(id);
+  if (modalEl) {
+    modalEl.addEventListener("click", (e) => {
+      if (e.target.id === id) closeModal(id);
+    });
+  }
 });
 
 document.querySelectorAll("[data-auth-mode]").forEach((btn) => {
@@ -342,30 +346,43 @@ document.querySelectorAll("[data-auth-mode]").forEach((btn) => {
 document.getElementById("loginForm").addEventListener("submit", handleLoginSubmit);
 document.getElementById("bookForm").addEventListener("submit", handleSaveBook);
 document.getElementById("profileForm").addEventListener("submit", handleSaveProfile);
-document.getElementById("accountPasswordForm").addEventListener("submit", handleUpdateAccountPassword);
+const accountPwdForm = document.getElementById("accountPasswordForm");
+if (accountPwdForm) accountPwdForm.addEventListener("submit", handleUpdateAccountPassword);
 
-document.getElementById("profileBio").addEventListener("input", () => {
-  const el = document.getElementById("profileBio");
-  const counter = document.getElementById("profileBioCounter");
-  if (el && counter) counter.textContent = `${el.value.length} / 90`;
-});
+const profileBioEl = document.getElementById("profileBio");
+if (profileBioEl) {
+  profileBioEl.addEventListener("input", () => {
+    const counter = document.getElementById("profileBioCounter");
+    if (counter) counter.textContent = `${profileBioEl.value.length} / 90`;
+  });
+}
 
-document.getElementById("btnManageGoalsFromProfile").addEventListener("click", () => {
-  const u = getCurrentUser();
-  if (!u) return;
-  closeModal("profileModal");
-  openGoalsDrawer(u.id);
-});
+const manageGoalsFromProfileBtn = document.getElementById("btnManageGoalsFromProfile");
+if (manageGoalsFromProfileBtn) {
+  manageGoalsFromProfileBtn.addEventListener("click", () => {
+    const u = getCurrentUser();
+    if (!u) return;
+    closeModal("profileModal");
+    openGoalsDrawer(u.id);
+  });
+}
 
-document.getElementById("btnOpenCurrentReadingBook").addEventListener("click", () => {
-  const typedTitle = (document.getElementById("profileCurrentReading").value || "").trim();
-  closeModal("profileModal");
-  openUserBookModal(null, "reading", typedTitle);
-});
+const openCurrentReadingBookBtn = document.getElementById("btnOpenCurrentReadingBook");
+if (openCurrentReadingBookBtn) {
+  openCurrentReadingBookBtn.addEventListener("click", () => {
+    const currEl = document.getElementById("profileCurrentReading");
+    const typedTitle = currEl ? currEl.value.trim() : "";
+    closeModal("profileModal");
+    openUserBookModal(null, "reading", typedTitle);
+  });
+}
 
-document.getElementById("userBookStatus").addEventListener("change", () => {
-  if (typeof syncUserBookModalLabels === "function") syncUserBookModalLabels();
-});
+const userBookStatusEl = document.getElementById("userBookStatus");
+if (userBookStatusEl) {
+  userBookStatusEl.addEventListener("change", () => {
+    if (typeof syncUserBookModalLabels === "function") syncUserBookModalLabels();
+  });
+}
 
 document.addEventListener("click", (e) => {
   const wrap = document.getElementById("userMenuWrap");
