@@ -746,21 +746,39 @@ function renderProfile() {
   const allUserBooks = (state.data.userBooks || []).filter((b) => b.user_id === profile.id);
   const readingBooks = allUserBooks.filter((b) => b.status === "reading");
   const personalBooks = allUserBooks.filter((b) => b.status !== "reading");
-  const totalPersonalPages = personalBooks.reduce((sum, b) => sum + (Number(b.pages) || 0), 0);
+  const recFinishedBooks = personalBooks.filter((b) => b.source === "recommendation");
+  const manualFinishedBooks = personalBooks.filter((b) => b.source !== "recommendation");
+
+  const clubParticipatingBooks = (state.data.books || []).filter(
+    (b) => (b.section || "club") === "club" && isUserParticipating(b.id, profile.id)
+  );
+  const clubReadingBooks = clubParticipatingBooks.filter((b) => !Boolean(b.is_read));
+  const clubReadBooks = clubParticipatingBooks.filter((b) => Boolean(b.is_read));
+
+  // Unifica livros lidos (Estante: Clube + Recomendações + Pessoal) sem duplicar mesmo título+autor nas estatísticas
+  const unifiedReadMap = new Map();
+  const addUnifiedRead = (b) => {
+    const key = `${(b.title || "").trim().toLowerCase()}|${(b.author || "").trim().toLowerCase()}`;
+    if (!unifiedReadMap.has(key)) unifiedReadMap.set(key, b);
+  };
+  personalBooks.forEach(addUnifiedRead);
+  clubReadBooks.forEach(addUnifiedRead);
+  const unifiedReadBooks = Array.from(unifiedReadMap.values());
+  const totalPersonalPages = unifiedReadBooks.reduce((sum, b) => sum + (Number(b.pages) || 0), 0);
 
   const nowDate = new Date();
   const currentYear = nowDate.getFullYear();
   const currentMonthIdx = nowDate.getMonth();
   const currentMonthKey = `${currentYear}-${String(currentMonthIdx + 1).padStart(2, "0")}`;
 
-  const booksThisYearArr = personalBooks.filter((b) => {
+  const booksThisYearArr = unifiedReadBooks.filter((b) => {
     if (!b.created_at) return false;
     const d = new Date(b.created_at);
     return !Number.isNaN(d.getTime()) && d.getFullYear() === currentYear;
   });
   const booksThisYear = booksThisYearArr.length;
   const pagesThisYear = booksThisYearArr.reduce((sum, b) => sum + (Number(b.pages) || 0), 0);
-  const booksWithPagesCount = personalBooks.filter((b) => Number(b.pages) > 0).length;
+  const booksWithPagesCount = unifiedReadBooks.filter((b) => Number(b.pages) > 0).length;
   const avgPagesPerBook = booksWithPagesCount ? Math.round(totalPersonalPages / booksWithPagesCount) : 0;
 
   let monthsActive = 1;
@@ -807,7 +825,7 @@ function renderProfile() {
     : "Leitor(a) participante do Clube de Resenhas.";
 
   const profilePills = [];
-  const readingTitles = readingBooks.map((b) => b.title).filter(Boolean);
+  const readingTitles = [...clubReadingBooks.map((b) => b.title), ...readingBooks.map((b) => b.title)].filter(Boolean);
   if (profile.current_reading && !readingTitles.some((t) => t.trim().toLowerCase() === profile.current_reading.trim().toLowerCase())) {
     readingTitles.push(profile.current_reading.trim());
   }
@@ -828,71 +846,148 @@ function renderProfile() {
     profilePills.push(`<span class="profile-pill is-featured-goal"><strong>⭐ Meta:</strong> ${escapeHtml(featuredGoal.title)} (${fCurr}/${fTarget} ${escapeHtml(fUnit)})</span>`);
   }
 
-  const personalBooksHtml = personalBooks.length
-    ? personalBooks
-        .map((ub) => {
-          const hasScore = ub.score !== null && ub.score !== undefined && ub.score !== "";
-          const isConfirming = state.confirmDeleteUserBookId === ub.id;
-          const existingRec = state.data.books.find(
-            (b) =>
-              b.section === "recommendations" &&
-              b.created_by === ub.user_id &&
-              (b.title || "").trim().toLowerCase() === (ub.title || "").trim().toLowerCase() &&
-              (b.author || "").trim().toLowerCase() === (ub.author || "").trim().toLowerCase()
-          );
-          return `
-            <article class="personal-book-card">
-              <div class="book-cover-banner" style="${coverStyle(ub)}" data-open-ub-detail="${escapeHtml(ub.id)}" title="Abrir detalhes e resenha">
-                <div class="book-cover-meta">
-                  <span class="genre-tag">${escapeHtml(ub.genre || "Leitura pessoal")}</span>
+  const renderUserShelfCard = (ub, originLabel, originClass) => {
+    const hasScore = ub.score !== null && ub.score !== undefined && ub.score !== "";
+    const isConfirming = state.confirmDeleteUserBookId === ub.id;
+    const isRecOrigin = ub.source === "recommendation";
+    const existingRec = !isRecOrigin
+      ? state.data.books.find(
+          (b) =>
+            b.section === "recommendations" &&
+            b.created_by === ub.user_id &&
+            (b.title || "").trim().toLowerCase() === (ub.title || "").trim().toLowerCase() &&
+            (b.author || "").trim().toLowerCase() === (ub.author || "").trim().toLowerCase()
+        )
+      : null;
+    return `
+      <article class="personal-book-card">
+        <div class="book-cover-banner" style="${coverStyle(ub)}" data-open-ub-detail="${escapeHtml(ub.id)}" title="Abrir detalhes e resenha">
+          <div class="book-cover-meta">
+            <span class="genre-tag">${escapeHtml(ub.genre || originLabel)}</span>
+            ${
+              hasScore
+                ? `<span class="score-badge ${Number(ub.score) === 11 ? "perfect" : ""}">${escapeHtml(ub.score)} / 11</span>`
+                : ""
+            }
+          </div>
+        </div>
+        <div class="personal-book-body">
+          <div style="margin-bottom:0.2rem;"><span class="reading-origin-badge ${originClass}">${originLabel}</span></div>
+          <div class="personal-book-title clickable" data-open-ub-detail="${escapeHtml(ub.id)}">${escapeHtml(ub.title)}</div>
+          <div class="personal-book-meta">${formatBookMeta(ub)}</div>
+          ${ub.notes ? `<div class="personal-book-notes">${escapeHtml(ub.notes)}</div>` : ""}
+          <div class="personal-book-readmore-row">
+            <button type="button" class="btn-read-more" data-open-ub-detail="${escapeHtml(ub.id)}">Ler mais</button>
+          </div>
+          ${
+            isOwnProfile
+              ? `
+                <div class="personal-book-actions">
                   ${
-                    hasScore
-                      ? `<span class="score-badge ${Number(ub.score) === 11 ? "perfect" : ""}">${escapeHtml(ub.score)} / 11</span>`
-                      : ""
+                    isConfirming
+                      ? `
+                        <button type="button" class="btn btn-danger btn-sm" data-confirm-del-ub="${escapeHtml(ub.id)}">Confirmar exclusão</button>
+                        <button type="button" class="btn btn-outline btn-sm" data-cancel-del-ub>Cancelar</button>
+                      `
+                      : `
+                        ${
+                          !isRecOrigin
+                            ? (existingRec
+                                ? `<button type="button" class="btn btn-outline btn-sm" data-go-book="${escapeHtml(existingRec.id)}">✓ Recomendado</button>`
+                                : `<button type="button" class="btn btn-primary btn-sm" data-recommend-ub="${escapeHtml(ub.id)}">Recomendar</button>`)
+                            : ""
+                        }
+                        <button type="button" class="btn btn-outline btn-sm" data-edit-ub="${escapeHtml(ub.id)}">Editar</button>
+                        <button type="button" class="btn btn-ghost btn-sm" data-ask-del-ub="${escapeHtml(ub.id)}">Excluir</button>
+                      `
                   }
                 </div>
+              `
+              : ""
+          }
+        </div>
+      </article>
+    `;
+  };
+
+  const renderClubReadShelfCard = (book) => {
+    const ratingObj = userRatings.find((r) => r.book_id === book.id);
+    const hasScore = ratingObj && ratingObj.score !== null && ratingObj.score !== undefined;
+    return `
+      <article class="personal-book-card">
+        <div class="book-cover-banner" style="${coverStyle(book)}" data-go-book="${escapeHtml(book.id)}" title="Abrir página do livro no Clube 2027">
+          <div class="book-cover-meta">
+            <span class="genre-tag">${escapeHtml(book.genre || "Clube 2027")}</span>
+            ${
+              hasScore
+                ? `<span class="score-badge ${Number(ratingObj.score) === 11 ? "perfect" : ""}">${escapeHtml(ratingObj.score)} / 11</span>`
+                : ""
+            }
+          </div>
+        </div>
+        <div class="personal-book-body">
+          <div style="margin-bottom:0.2rem;"><span class="reading-origin-badge is-club">Clube 2027</span></div>
+          <div class="personal-book-title clickable" data-go-book="${escapeHtml(book.id)}">${escapeHtml(book.title)}</div>
+          <div class="personal-book-meta">${formatBookMeta(book)}</div>
+          ${book.synopsis ? `<div class="personal-book-notes">${escapeHtml(book.synopsis)}</div>` : ""}
+          <div class="personal-book-actions" style="margin-top:auto;">
+            <button type="button" class="btn btn-outline btn-sm" data-go-book="${escapeHtml(book.id)}">Ver no Clube 2027 →</button>
+          </div>
+        </div>
+      </article>
+    `;
+  };
+
+  const totalShelfCount = clubReadBooks.length + recFinishedBooks.length + manualFinishedBooks.length;
+  const shelfSectionsHtml = totalShelfCount
+    ? `
+      ${
+        clubReadBooks.length
+          ? `
+            <div class="shelf-subgroup">
+              <div class="shelf-subgroup-header">
+                <span class="reading-origin-badge is-club">Clube 2027</span>
+                <span class="shelf-subgroup-count">${clubReadBooks.length} ${clubReadBooks.length === 1 ? "livro" : "livros"}</span>
               </div>
-              <div class="personal-book-body">
-                <div class="personal-book-title clickable" data-open-ub-detail="${escapeHtml(ub.id)}">${escapeHtml(ub.title)}</div>
-                <div class="personal-book-meta">${formatBookMeta(ub)}</div>
-                ${ub.notes ? `<div class="personal-book-notes">${escapeHtml(ub.notes)}</div>` : ""}
-                <div class="personal-book-readmore-row">
-                  <button type="button" class="btn-read-more" data-open-ub-detail="${escapeHtml(ub.id)}">Ler mais</button>
-                </div>
-                ${
-                  isOwnProfile
-                    ? `
-                      <div class="personal-book-actions">
-                        ${
-                          isConfirming
-                            ? `
-                              <button type="button" class="btn btn-danger btn-sm" data-confirm-del-ub="${escapeHtml(ub.id)}">Confirmar exclusão</button>
-                              <button type="button" class="btn btn-outline btn-sm" data-cancel-del-ub>Cancelar</button>
-                            `
-                            : `
-                              ${
-                                existingRec
-                                  ? `<button type="button" class="btn btn-outline btn-sm" data-go-book="${escapeHtml(existingRec.id)}">✓ Recomendado</button>`
-                                  : `<button type="button" class="btn btn-primary btn-sm" data-recommend-ub="${escapeHtml(ub.id)}">Recomendar</button>`
-                              }
-                              <button type="button" class="btn btn-outline btn-sm" data-edit-ub="${escapeHtml(ub.id)}">Editar</button>
-                              <button type="button" class="btn btn-ghost btn-sm" data-ask-del-ub="${escapeHtml(ub.id)}">Excluir</button>
-                            `
-                        }
-                      </div>
-                    `
-                    : ""
-                }
+              <div class="personal-shelf-grid">${clubReadBooks.map(renderClubReadShelfCard).join("")}</div>
+            </div>
+          `
+          : ""
+      }
+      ${
+        recFinishedBooks.length
+          ? `
+            <div class="shelf-subgroup">
+              <div class="shelf-subgroup-header">
+                <span class="reading-origin-badge is-rec">Recomendações</span>
+                <span class="shelf-subgroup-count">${recFinishedBooks.length} ${recFinishedBooks.length === 1 ? "livro" : "livros"}</span>
               </div>
-            </article>
-          `;
-        })
-        .join("")
+              <div class="personal-shelf-grid">${recFinishedBooks.map((ub) => renderUserShelfCard(ub, "Recomendação", "is-rec")).join("")}</div>
+            </div>
+          `
+          : ""
+      }
+      ${
+        manualFinishedBooks.length
+          ? `
+            <div class="shelf-subgroup">
+              <div class="shelf-subgroup-header">
+                <span class="reading-origin-badge is-personal">Leitura Pessoal</span>
+                <span class="shelf-subgroup-count">${manualFinishedBooks.length} ${manualFinishedBooks.length === 1 ? "livro" : "livros"}</span>
+              </div>
+              <div class="personal-shelf-grid">${manualFinishedBooks.map((ub) => renderUserShelfCard(ub, "Leitura Pessoal", "is-personal")).join("")}</div>
+            </div>
+          `
+          : ""
+      }
+    `
     : `<div class="empty-state" style="margin-bottom:2rem;">${
         isOwnProfile
-          ? "Você ainda não adicionou leituras pessoais à sua estante. Clique em <strong>+ Adicionar leitura feita</strong> para registrar seus livros."
-          : `${escapeHtml(profile.display_name)} ainda não adicionou leituras pessoais à estante.`
+          ? "Sua estante ainda está vazia. Participe de leituras no Clube 2027, comece uma recomendação ou clique em <strong>+ Adicionar leitura feita</strong>."
+          : `${escapeHtml(profile.display_name)} ainda não possui livros registrados na estante.`
       }</div>`;
+
+  const totalInProgressCount = clubReadingBooks.length + readingBooks.length;
 
   app.innerHTML = `
     <div class="back-row">
@@ -932,7 +1027,7 @@ function renderProfile() {
       <div class="profile-stats-grid">
         <div class="profile-stat-card">
           <div class="stat-label">Livros lidos</div>
-          <div class="stat-value">${personalBooks.length}</div>
+          <div class="stat-value">${unifiedReadBooks.length}</div>
           <div class="profile-stat-sub">${booksThisYear} em ${currentYear}</div>
         </div>
         <div class="profile-stat-card">
@@ -1011,29 +1106,51 @@ function renderProfile() {
     </div>
 
     ${
-      readingBooks.length || isOwnProfile
+      totalInProgressCount || isOwnProfile
         ? `
           <section style="margin-bottom:1.75rem;">
             <div class="section-header-row">
               <div>
                 <h2 class="panel-title">📖 Leitura em andamento</h2>
-                <p style="font-size:0.86rem; color:var(--ink-muted);">Livros que ${isOwnProfile ? "você está lendo agora" : escapeHtml(profile.display_name) + " está lendo agora"} — ao finalizar, mova direto para a estante pessoal.</p>
+                <p style="font-size:0.86rem; color:var(--ink-muted);">Livros que ${isOwnProfile ? "você está lendo agora" : escapeHtml(profile.display_name) + " está lendo agora"} — ao finalizar, eles vão para a Estante.</p>
               </div>
               ${isOwnProfile ? `<button type="button" class="btn btn-outline btn-sm" id="btnAddReadingBook">+ Adicionar leitura em andamento</button>` : ""}
             </div>
             ${
-              readingBooks.length
+              totalInProgressCount
                 ? `
                   <div class="reading-now-grid">
+                    ${clubReadingBooks
+                      .map((book) => `
+                        <article class="reading-now-card">
+                          <div class="reading-now-cover" style="${coverStyle(book)}" data-go-book="${escapeHtml(book.id)}" title="Abrir livro no Clube 2027"></div>
+                          <div class="reading-now-body">
+                            <div class="reading-now-badges-col">
+                              <span class="reading-origin-badge is-club">Clube 2027</span>
+                              <span class="reading-now-badge">Em andamento</span>
+                            </div>
+                            <div class="personal-book-title clickable" data-go-book="${escapeHtml(book.id)}">${escapeHtml(book.title)}</div>
+                            <div class="personal-book-meta">${formatBookMeta(book)}</div>
+                            ${book.synopsis ? `<div class="reading-now-notes">${escapeHtml(book.synopsis)}</div>` : ""}
+                            <div class="reading-now-actions">
+                              <button type="button" class="btn btn-outline btn-sm" data-go-book="${escapeHtml(book.id)}">Ver no Clube 2027 →</button>
+                            </div>
+                          </div>
+                        </article>
+                      `)
+                      .join("")}
                     ${readingBooks
                       .map((ub) => {
                         const isConfirming = state.confirmDeleteUserBookId === ub.id;
+                        const isRec = ub.source === "recommendation";
+                        const originLabel = isRec ? "Recomendação" : "Leitura Pessoal";
+                        const originClass = isRec ? "is-rec" : "is-personal";
                         return `
                           <article class="reading-now-card">
                             <div class="reading-now-cover" style="${coverStyle(ub)}" data-open-ub-detail="${escapeHtml(ub.id)}" title="Ver detalhes"></div>
                             <div class="reading-now-body">
-                              <div class="reading-now-top">
-                                <span class="genre-tag">${escapeHtml(ub.genre || "Lendo agora")}</span>
+                              <div class="reading-now-badges-col">
+                                <span class="reading-origin-badge ${originClass}">${originLabel}</span>
                                 <span class="reading-now-badge">Em andamento</span>
                               </div>
                               <div class="personal-book-title clickable" data-open-ub-detail="${escapeHtml(ub.id)}">${escapeHtml(ub.title)}</div>
@@ -1066,7 +1183,7 @@ function renderProfile() {
                       .join("")}
                   </div>
                 `
-                : `<div class="reading-now-empty">Nenhuma leitura em andamento cadastrada. Clique em <strong>+ Adicionar leitura em andamento</strong> para registrar o que você está lendo agora.</div>`
+                : `<div class="reading-now-empty">Nenhuma leitura em andamento. Participe de um livro do Clube 2027, comece uma recomendação ou clique em <strong>+ Adicionar leitura em andamento</strong>.</div>`
             }
           </section>
         `
@@ -1076,12 +1193,12 @@ function renderProfile() {
     <section style="margin-bottom:2rem;">
       <div class="section-header-row">
         <div>
-          <h2 class="panel-title">Estante pessoal de ${escapeHtml(profile.display_name)}</h2>
-          <p style="font-size:0.86rem; color:var(--ink-muted);">Leituras registradas no perfil (independentes da estante principal do clube).</p>
+          <h2 class="panel-title">Estante de ${escapeHtml(profile.display_name)}</h2>
+          <p style="font-size:0.86rem; color:var(--ink-muted);">Livros concluídos separados por Clube 2027, Recomendações e Leitura Pessoal.</p>
         </div>
         ${isOwnProfile ? `<button type="button" class="btn btn-primary btn-sm" id="btnAddUserBookInline">+ Adicionar leitura feita</button>` : ""}
       </div>
-      ${personalBooks.length ? `<div class="personal-shelf-grid">${personalBooksHtml}</div>` : personalBooksHtml}
+      ${shelfSectionsHtml}
     </section>
 
     <section>
