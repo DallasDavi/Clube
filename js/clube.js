@@ -1561,7 +1561,10 @@ function renderBookDetail() {
 
   app.innerHTML = `
     <div class="back-row">
-      <button type="button" class="btn btn-outline btn-sm" id="btnBackCatalog">← Voltar para ${isRecBook ? "Recomendações" : "o Clube 2027"}</button>
+      <div style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
+        <button type="button" class="btn btn-outline btn-sm" id="btnBackCatalog">← Voltar para ${isRecBook ? "Recomendações" : "o Clube 2027"}</button>
+        <button type="button" class="btn btn-outline btn-sm" id="btnCopyBookLink" title="Copiar link direto deste livro">🔗 Copiar link</button>
+      </div>
       ${modControlsHtml}
     </div>
 
@@ -1722,6 +1725,13 @@ function renderBookDetail() {
     state.view = "catalog";
     render();
   });
+
+  const copyBookLinkBtn = document.getElementById("btnCopyBookLink");
+  if (copyBookLinkBtn) {
+    copyBookLinkBtn.addEventListener("click", () => {
+      copyShareLink(buildShareUrl({ livro: book.id }), "Link direto do livro copiado!");
+    });
+  }
 
   const startDateBtn = document.getElementById("btnStartDateDetail");
   if (startDateBtn) startDateBtn.addEventListener("click", () => openStartDateModal(book));
