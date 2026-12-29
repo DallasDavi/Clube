@@ -209,39 +209,35 @@ async function handleSaveProfile(e) {
   const user = getCurrentUser();
   if (!user) return;
   const display_name = document.getElementById("profileDisplayName").value.trim();
-  const bio = document.getElementById("profileBio").value.trim();
+  const bio = document.getElementById("profileBio").value.trim().slice(0, 90);
   const favorite_genre = document.getElementById("profileFavoriteGenre").value.trim();
   const current_reading = document.getElementById("profileCurrentReading").value.trim();
-  const reading_goal_raw = document.getElementById("profileReadingGoal").value.trim();
-  const reading_goal = reading_goal_raw ? Number(reading_goal_raw) : null;
+  const featuredGoalEl = document.getElementById("profileFeaturedGoal");
+  const featured_goal_id = featuredGoalEl && featuredGoalEl.value ? featuredGoalEl.value : null;
   if (!display_name) return;
 
-  const updateFields = { display_name, bio, favorite_genre, current_reading, reading_goal };
+  const updateFields = { display_name, bio, favorite_genre, current_reading, featured_goal_id };
 
   if (USE_SUPABASE) {
     const btn = document.getElementById("profileSubmitBtn");
     btn.disabled = true;
     btn.textContent = "Salvando...";
     try {
-      const { error } = await state.supabase
+      let { error } = await state.supabase
         .from("profiles")
         .update(updateFields)
         .eq("id", user.id);
+      if (error && /featured_goal_id|column/i.test(error.message || "")) {
+        const fallbackFields = { display_name, bio, favorite_genre, current_reading };
+        const retry = await state.supabase.from("profiles").update(fallbackFields).eq("id", user.id);
+        error = retry.error;
+        if (!error) {
+          showToast("Perfil salvo! (Rode o SQL de featured_goal_id para salvar a meta em destaque.)");
+        }
+      }
       if (error) {
         showToast("Erro ao atualizar perfil: " + error.message);
         return;
-      }
-      const newPassword = document.getElementById("profileNewPassword").value;
-      if (newPassword) {
-        if (newPassword.length < 6) {
-          showToast("A nova senha precisa ter pelo menos 6 caracteres.");
-          return;
-        }
-        const { error: pwdErr } = await state.supabase.auth.updateUser({ password: newPassword });
-        if (pwdErr) {
-          showToast("Perfil salvo, mas erro ao salvar senha: " + pwdErr.message);
-          return;
-        }
       }
       await fetchSupabaseData();
     } catch (err) {
@@ -258,6 +254,103 @@ async function handleSaveProfile(e) {
 
   closeModal("profileModal");
   showToast("Perfil atualizado!");
+  render();
+}
+
+function openAccountModal() {
+  const user = getCurrentUser();
+  if (!user) return;
+  const email = (state.authUser && state.authUser.email) || user.email || "Não disponível";
+  const roleLabel = isModerator(user) ? "Moderador" : "Leitor(a)";
+  const box = document.getElementById("accountSummaryBox");
+  if (box) {
+    box.innerHTML = `
+      <div class="account-info-row"><span>Nome de exibição</span><strong>${escapeHtml(user.display_name)}</strong></div>
+      <div class="account-info-row"><span>E-mail da conta</span><strong>${escapeHtml(email)}</strong></div>
+      <div class="account-info-row"><span>Tipo de conta</span><strong>${roleLabel}</strong></div>
+    `;
+  }
+  const p1 = document.getElementById("accountNewPassword");
+  const p2 = document.getElementById("accountConfirmPassword");
+  if (p1) p1.value = "";
+  if (p2) p2.value = "";
+  openModal("accountModal");
+}
+
+async function handleUpdateAccountPassword(e) {
+  e.preventDefault();
+  const user = getCurrentUser();
+  if (!user) return;
+  const p1 = document.getElementById("accountNewPassword").value;
+  const p2 = document.getElementById("accountConfirmPassword").value;
+  if (p1.length < 6) {
+    showToast("A nova senha precisa ter pelo menos 6 caracteres.");
+    return;
+  }
+  if (p1 !== p2) {
+    showToast("As duas senhas não coincidem.");
+    return;
+  }
+
+  if (!USE_SUPABASE) {
+    closeModal("accountModal");
+    showToast("Senha atualizada (modo demonstração).");
+    return;
+  }
+
+  const btn = document.getElementById("accountPasswordSubmitBtn");
+  btn.disabled = true;
+  btn.textContent = "Atualizando...";
+  try {
+    const { error } = await state.supabase.auth.updateUser({ password: p1 });
+    if (error) {
+      showToast("Erro ao atualizar senha: " + error.message);
+      return;
+    }
+    closeModal("accountModal");
+    showToast("Senha atualizada com sucesso!");
+  } catch (err) {
+    showToast("Erro ao atualizar senha: " + (err && err.message ? err.message : err));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Atualizar senha";
+  }
+}
+
+async function handleFinishUserBook(userBookId) {
+  const user = getCurrentUser();
+  if (!user || !userBookId) return;
+  const ub = (state.data.userBooks || []).find((b) => String(b.id) === String(userBookId) && String(b.user_id) === String(user.id));
+  if (!ub) return;
+
+  if (USE_SUPABASE) {
+    try {
+      const { error } = await state.supabase
+        .from("user_books")
+        .update({ status: "finished" })
+        .eq("id", ub.id)
+        .eq("user_id", user.id);
+      if (error) {
+        showToast("Erro ao mover livro para a estante: " + error.message);
+        return;
+      }
+      if (user.current_reading && user.current_reading.trim().toLowerCase() === (ub.title || "").trim().toLowerCase()) {
+        await state.supabase.from("profiles").update({ current_reading: "" }).eq("id", user.id);
+      }
+      await fetchSupabaseData();
+    } catch (err) {
+      showToast("Erro ao mover livro: " + (err && err.message ? err.message : err));
+      return;
+    }
+  } else {
+    ub.status = "finished";
+    if (user.current_reading && user.current_reading.trim().toLowerCase() === (ub.title || "").trim().toLowerCase()) {
+      user.current_reading = "";
+    }
+    saveDemoState();
+  }
+
+  showToast(`🎉 "${ub.title}" movido para sua estante pessoal!`);
   render();
 }
 
@@ -279,7 +372,8 @@ async function handleSaveUserBook(e) {
     genre: document.getElementById("userBookGenre").value.trim(),
     cover_url: document.getElementById("userBookCoverUrl").value.trim(),
     score: scoreRaw === "" ? null : Number(scoreRaw),
-    notes: document.getElementById("userBookNotes").value.trim()
+    notes: document.getElementById("userBookNotes").value.trim(),
+    status: (document.getElementById("userBookStatus") && document.getElementById("userBookStatus").value === "reading") ? "reading" : "finished"
   };
 
   if (!payload.title || !payload.author) return;
@@ -326,7 +420,7 @@ async function handleSaveUserBook(e) {
   closeModal("userBookModal");
   document.getElementById("userBookForm").reset();
   document.getElementById("userBookEditId").value = "";
-  showToast(editId ? "Leitura atualizada!" : "Leitura adicionada ao seu perfil!");
+  showToast(editId ? "Leitura atualizada!" : (payload.status === "reading" ? "Livro adicionado em Leitura em andamento!" : "Leitura adicionada à sua estante pessoal!"));
   render();
 }
 
@@ -452,23 +546,48 @@ function openEditProfileModal() {
   const user = getCurrentUser();
   if (!user) return;
   document.getElementById("profileDisplayName").value = user.display_name || "";
-  document.getElementById("profileBio").value = user.bio || "";
+  const bioVal = (user.bio || "").slice(0, 90);
+  document.getElementById("profileBio").value = bioVal;
+  const counter = document.getElementById("profileBioCounter");
+  if (counter) counter.textContent = `${bioVal.length} / 90`;
   populateGenreSelect("profileFavoriteGenre", user.favorite_genre || "", true, "Nenhum selecionado");
   document.getElementById("profileCurrentReading").value = user.current_reading || "";
-  document.getElementById("profileReadingGoal").value = user.reading_goal || "";
-  document.getElementById("profileNewPassword").value = "";
+
+  const goalSelect = document.getElementById("profileFeaturedGoal");
+  if (goalSelect) {
+    const myGoals = (state.data.userGoals || []).filter((g) => String(g.user_id) === String(user.id));
+    const periodNames = { daily: "Diária", monthly: "Mensal", annual: "Anual" };
+    let opts = `<option value="">Nenhuma meta em destaque</option>`;
+    myGoals.forEach((g) => {
+      const pLabel = periodNames[g.period] || "Meta";
+      const selected = String(user.featured_goal_id || "") === String(g.id) ? "selected" : "";
+      opts += `<option value="${escapeHtml(g.id)}" ${selected}>${escapeHtml(g.title)} (${pLabel})</option>`;
+    });
+    goalSelect.innerHTML = opts;
+  }
+
   openModal("profileModal");
 }
 
-function openUserBookModal(userBook = null) {
-  document.getElementById("userBookModalTitle").textContent = userBook
-    ? "Editar leitura feita"
-    : "Adicionar leitura feita";
-  document.getElementById("userBookSubmitBtn").textContent = userBook
+function syncUserBookModalLabels() {
+  const isEdit = Boolean(document.getElementById("userBookEditId").value);
+  const statusEl = document.getElementById("userBookStatus");
+  const isReading = statusEl && statusEl.value === "reading";
+  document.getElementById("userBookModalTitle").textContent = isEdit
+    ? (isReading ? "Editar leitura em andamento" : "Editar leitura feita")
+    : (isReading ? "Adicionar leitura em andamento" : "Adicionar leitura feita");
+  document.getElementById("userBookSubmitBtn").textContent = isEdit
     ? "Salvar alterações"
-    : "Salvar na minha estante";
+    : (isReading ? "Salvar em andamento" : "Salvar na minha estante");
+}
+
+function openUserBookModal(userBook = null, defaultStatus = "finished", prefillTitle = "") {
+  const statusVal = userBook ? (userBook.status === "reading" ? "reading" : "finished") : (defaultStatus === "reading" ? "reading" : "finished");
   document.getElementById("userBookEditId").value = userBook ? userBook.id : "";
-  document.getElementById("userBookTitle").value = userBook ? userBook.title || "" : "";
+  const statusEl = document.getElementById("userBookStatus");
+  if (statusEl) statusEl.value = statusVal;
+  syncUserBookModalLabels();
+  document.getElementById("userBookTitle").value = userBook ? userBook.title || "" : (prefillTitle || "");
   document.getElementById("userBookAuthor").value = userBook ? userBook.author || "" : "";
   document.getElementById("userBookPublisher").value = userBook ? userBook.publisher || "" : "";
   document.getElementById("userBookPages").value = userBook && userBook.pages ? userBook.pages : "";
@@ -624,7 +743,9 @@ function renderProfile() {
         .join("")
     : `<div class="empty-state">${escapeHtml(profile.display_name)} ainda não avaliou nem resenhou nenhum livro.</div>`;
 
-  const personalBooks = (state.data.userBooks || []).filter((b) => b.user_id === profile.id);
+  const allUserBooks = (state.data.userBooks || []).filter((b) => b.user_id === profile.id);
+  const readingBooks = allUserBooks.filter((b) => b.status === "reading");
+  const personalBooks = allUserBooks.filter((b) => b.status !== "reading");
   const totalPersonalPages = personalBooks.reduce((sum, b) => sum + (Number(b.pages) || 0), 0);
 
   const nowDate = new Date();
@@ -682,18 +803,29 @@ function renderProfile() {
   const userReviewsCount = (state.data.comments || []).filter((c) => c.user_id === profile.id && !c.parent_id).length;
 
   const defaultBioText = isOwnProfile
-    ? 'Leitor(a) participante do Clube de Resenhas. (Para alterar este e outros campos, clique em "Editar meu perfil")'
+    ? 'Leitor(a) participante do Clube de Resenhas. (Para alterar este e outros campos, clique no seu nome no topo e em "Editar perfil")'
     : "Leitor(a) participante do Clube de Resenhas.";
 
   const profilePills = [];
-  if (profile.current_reading) {
-    profilePills.push(`<span class="profile-pill"><strong>Lendo agora:</strong> ${escapeHtml(profile.current_reading)}</span>`);
+  const readingTitles = readingBooks.map((b) => b.title).filter(Boolean);
+  if (profile.current_reading && !readingTitles.some((t) => t.trim().toLowerCase() === profile.current_reading.trim().toLowerCase())) {
+    readingTitles.push(profile.current_reading.trim());
+  }
+  if (readingTitles.length) {
+    profilePills.push(`<span class="profile-pill"><strong>Lendo agora:</strong> ${escapeHtml(readingTitles.join(", "))}</span>`);
   }
   if (profile.favorite_genre) {
     profilePills.push(`<span class="profile-pill"><strong>Gênero favorito:</strong> ${escapeHtml(profile.favorite_genre)}</span>`);
   }
-  if (profile.reading_goal) {
-    profilePills.push(`<span class="profile-pill"><strong>Meta anual:</strong> ${personalBooks.length} / ${escapeHtml(profile.reading_goal)} livros</span>`);
+  const visibleGoalsList = typeof getVisibleGoalsForUser === "function" ? getVisibleGoalsForUser(profile.id) : [];
+  const featuredGoal = profile.featured_goal_id
+    ? visibleGoalsList.find((g) => String(g.id) === String(profile.featured_goal_id))
+    : null;
+  if (featuredGoal) {
+    const fCurr = typeof getGoalCurrentProgress === "function" ? getGoalCurrentProgress(featuredGoal) : (Number(featuredGoal.current_progress) || 0);
+    const fTarget = Math.max(1, Number(featuredGoal.target) || 1);
+    const fUnit = typeof getGoalUnit === "function" ? getGoalUnit(featuredGoal) : "";
+    profilePills.push(`<span class="profile-pill is-featured-goal"><strong>⭐ Meta:</strong> ${escapeHtml(featuredGoal.title)} (${fCurr}/${fTarget} ${escapeHtml(fUnit)})</span>`);
   }
 
   const personalBooksHtml = personalBooks.length
@@ -778,10 +910,7 @@ function renderProfile() {
         })()}
         ${
           isOwnProfile
-            ? `
-              <button type="button" class="btn btn-outline btn-sm" id="btnEditProfile">Editar meu perfil</button>
-              <button type="button" class="btn btn-primary btn-sm" id="btnAddUserBook">+ Adicionar leitura feita</button>
-            `
+            ? `<button type="button" class="btn btn-primary btn-sm" id="btnAddUserBook">+ Adicionar leitura feita</button>`
             : ""
         }
       </div>
@@ -881,6 +1010,69 @@ function renderProfile() {
     ${renderProfileGoalsCalendar(profile, isOwnProfile)}
     </div>
 
+    ${
+      readingBooks.length || isOwnProfile
+        ? `
+          <section style="margin-bottom:1.75rem;">
+            <div class="section-header-row">
+              <div>
+                <h2 class="panel-title">📖 Leitura em andamento</h2>
+                <p style="font-size:0.86rem; color:var(--ink-muted);">Livros que ${isOwnProfile ? "você está lendo agora" : escapeHtml(profile.display_name) + " está lendo agora"} — ao finalizar, mova direto para a estante pessoal.</p>
+              </div>
+              ${isOwnProfile ? `<button type="button" class="btn btn-outline btn-sm" id="btnAddReadingBook">+ Adicionar leitura em andamento</button>` : ""}
+            </div>
+            ${
+              readingBooks.length
+                ? `
+                  <div class="reading-now-grid">
+                    ${readingBooks
+                      .map((ub) => {
+                        const isConfirming = state.confirmDeleteUserBookId === ub.id;
+                        return `
+                          <article class="reading-now-card">
+                            <div class="reading-now-cover" style="${coverStyle(ub)}" data-open-ub-detail="${escapeHtml(ub.id)}" title="Ver detalhes"></div>
+                            <div class="reading-now-body">
+                              <div class="reading-now-top">
+                                <span class="genre-tag">${escapeHtml(ub.genre || "Lendo agora")}</span>
+                                <span class="reading-now-badge">Em andamento</span>
+                              </div>
+                              <div class="personal-book-title clickable" data-open-ub-detail="${escapeHtml(ub.id)}">${escapeHtml(ub.title)}</div>
+                              <div class="personal-book-meta">${formatBookMeta(ub)}</div>
+                              ${ub.notes ? `<div class="reading-now-notes">${escapeHtml(ub.notes)}</div>` : ""}
+                              ${
+                                isOwnProfile
+                                  ? `
+                                    <div class="reading-now-actions">
+                                      ${
+                                        isConfirming
+                                          ? `
+                                            <button type="button" class="btn btn-danger btn-sm" data-confirm-del-ub="${escapeHtml(ub.id)}">Confirmar exclusão</button>
+                                            <button type="button" class="btn btn-outline btn-sm" data-cancel-del-ub>Cancelar</button>
+                                          `
+                                          : `
+                                            <button type="button" class="btn btn-primary btn-sm" data-finish-ub="${escapeHtml(ub.id)}">✓ Mover para estante</button>
+                                            <button type="button" class="btn btn-outline btn-sm" data-edit-ub="${escapeHtml(ub.id)}">Editar</button>
+                                            <button type="button" class="btn btn-ghost btn-sm" data-ask-del-ub="${escapeHtml(ub.id)}">Excluir</button>
+                                          `
+                                      }
+                                    </div>
+                                  `
+                                  : ""
+                              }
+                            </div>
+                          </article>
+                        `;
+                      })
+                      .join("")}
+                  </div>
+                `
+                : `<div class="reading-now-empty">Nenhuma leitura em andamento cadastrada. Clique em <strong>+ Adicionar leitura em andamento</strong> para registrar o que você está lendo agora.</div>`
+            }
+          </section>
+        `
+        : ""
+    }
+
     <section style="margin-bottom:2rem;">
       <div class="section-header-row">
         <div>
@@ -939,7 +1131,14 @@ function renderProfile() {
   if (addUbBtn) addUbBtn.addEventListener("click", () => openUserBookModal(null));
 
   const addUbInlineBtn = document.getElementById("btnAddUserBookInline");
-  if (addUbInlineBtn) addUbInlineBtn.addEventListener("click", () => openUserBookModal(null));
+  if (addUbInlineBtn) addUbInlineBtn.addEventListener("click", () => openUserBookModal(null, "finished"));
+
+  const addReadingBtn = document.getElementById("btnAddReadingBook");
+  if (addReadingBtn) addReadingBtn.addEventListener("click", () => openUserBookModal(null, "reading"));
+
+  app.querySelectorAll("[data-finish-ub]").forEach((btn) => {
+    btn.addEventListener("click", () => handleFinishUserBook(btn.dataset.finishUb));
+  });
 
   app.querySelectorAll("[data-recommend-ub]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -950,7 +1149,7 @@ function renderProfile() {
 
   app.querySelectorAll("[data-edit-ub]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const found = personalBooks.find((b) => b.id === btn.dataset.editUb);
+      const found = allUserBooks.find((b) => b.id === btn.dataset.editUb);
       if (found) openUserBookModal(found);
     });
   });
