@@ -418,9 +418,122 @@ async function handleToggleParticipation(bookId) {
 
   showToast(
     participating
-      ? "Participação removida desta leitura."
-      : "Participação confirmada! Você receberá o colecionável quando o livro for marcado como Lido."
+      ? "Participação removida — livro retirado de Leitura em andamento."
+      : "🎉 Participação confirmada! O livro já está em Leitura em andamento no seu perfil."
   );
+  render();
+}
+
+async function handleLeaveParticipation(bookId) {
+  const user = getCurrentUser();
+  if (!user || !bookId) return;
+  const participating = isUserParticipating(bookId, user.id);
+  if (!participating) return;
+
+  if (USE_SUPABASE) {
+    const { error } = await state.supabase
+      .from("book_participations")
+      .delete()
+      .eq("book_id", bookId)
+      .eq("user_id", user.id);
+    if (error) {
+      showToast("Erro ao sair da leitura: " + error.message);
+      return;
+    }
+    await fetchSupabaseData();
+  } else {
+    state.data.participations = (state.data.participations || []).filter(
+      (p) => !(p.book_id === bookId && p.user_id === user.id)
+    );
+    saveDemoState();
+  }
+
+  showToast("Tudo bem, fica para outra hora! Participação removida e livro retirado do seu perfil.");
+  render();
+}
+
+function getUserRecBookMatch(recBook, userId) {
+  if (!recBook || !userId) return null;
+  const t = (recBook.title || "").trim().toLowerCase();
+  const a = (recBook.author || "").trim().toLowerCase();
+  return (state.data.userBooks || []).find(
+    (ub) =>
+      String(ub.user_id) === String(userId) &&
+      (ub.title || "").trim().toLowerCase() === t &&
+      (ub.author || "").trim().toLowerCase() === a
+  ) || null;
+}
+
+async function handleStartRecReading(recBookId, btnEl) {
+  const user = getCurrentUser();
+  if (!user) {
+    showToast("Entre na sua conta para começar esta leitura.");
+    openModal("loginModal");
+    return;
+  }
+  const book = state.data.books.find((b) => String(b.id) === String(recBookId));
+  if (!book) return;
+
+  const existing = getUserRecBookMatch(book, user.id);
+  if (existing) {
+    showToast(existing.status === "reading" ? "Este livro já está em Leitura em andamento no seu perfil." : "Este livro já está na sua Estante!");
+    return;
+  }
+
+  const payload = {
+    user_id: user.id,
+    title: book.title || "",
+    author: book.author || "",
+    publisher: book.publisher || "",
+    pages: Number(book.pages) || null,
+    genre: book.genre || "",
+    cover_url: book.cover_url || "",
+    score: null,
+    notes: "",
+    status: "reading",
+    source: "recommendation"
+  };
+
+  if (USE_SUPABASE) {
+    const prevText = btnEl ? btnEl.textContent : "";
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "Adicionando...";
+    }
+    try {
+      let { error } = await state.supabase.from("user_books").insert([payload]);
+      if (error && /source|column/i.test(error.message || "")) {
+        const fallbackPayload = { ...payload };
+        delete fallbackPayload.source;
+        const retry = await state.supabase.from("user_books").insert([fallbackPayload]);
+        error = retry.error;
+      }
+      if (error) {
+        showToast("Erro ao iniciar leitura: " + error.message);
+        return;
+      }
+      await fetchSupabaseData();
+    } catch (err) {
+      showToast("Erro ao iniciar leitura: " + (err && err.message ? err.message : err));
+      return;
+    } finally {
+      if (btnEl && document.body.contains(btnEl)) {
+        btnEl.disabled = false;
+        btnEl.textContent = prevText;
+      }
+    }
+  } else {
+    if (!Array.isArray(state.data.userBooks)) state.data.userBooks = [];
+    state.data.userBooks.unshift({
+      id: "ub_" + Date.now(),
+      ...payload,
+      gradient: book.gradient || COVER_GRADIENTS[0],
+      created_at: new Date().toISOString()
+    });
+    saveDemoState();
+  }
+
+  showToast(`📖 "${book.title}" adicionado em Leitura em andamento no seu perfil!`);
   render();
 }
 
@@ -1223,6 +1336,20 @@ function renderCatalog() {
             <span>${stats.commentsCount} ${stats.commentsCount === 1 ? "comentário" : "comentários"}</span>
           </div>
           ${
+            isRecsTab
+              ? (() => {
+                  const match = user ? getUserRecBookMatch(book, user.id) : null;
+                  if (match && match.status === "reading") {
+                    return `<div class="rec-start-row"><span class="rec-status-pill is-reading">📖 Em andamento no seu perfil</span></div>`;
+                  }
+                  if (match) {
+                    return `<div class="rec-start-row"><span class="rec-status-pill is-done">✓ Já está na sua estante</span></div>`;
+                  }
+                  return `<div class="rec-start-row"><button type="button" class="btn btn-primary btn-sm" style="width:100%;" data-start-rec="${escapeHtml(book.id)}">📖 Começar leitura</button></div>`;
+                })()
+              : ""
+          }
+          ${
             !isRecsTab && mod
               ? `
                 <div class="mod-card-bar">
@@ -1293,6 +1420,7 @@ function renderCatalog() {
                     : ""
                 }
                 <button type="button" class="btn btn-participate btn-sm ${user && isUserParticipating(featuredBook.id, user.id) ? "active" : ""}" data-participate-book="${escapeHtml(featuredBook.id)}">${user && isUserParticipating(featuredBook.id, user.id) ? "✓ Participando" : "Participar"}</button>
+                ${user && isUserParticipating(featuredBook.id, user.id) ? `<button type="button" class="btn btn-ghost btn-sm" data-leave-book="${escapeHtml(featuredBook.id)}" title="Desistir desta leitura e remover do seu perfil">Outra hora</button>` : ""}
                 <button type="button" class="btn btn-outline btn-sm" data-open-book="${escapeHtml(featuredBook.id)}">${fLocked ? "Ver detalhes" : "Abrir discussão"}</button>
               </div>
             </div>
@@ -1493,6 +1621,20 @@ function renderCatalog() {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       handleToggleParticipation(btn.dataset.participateBook);
+    });
+  });
+
+  app.querySelectorAll("[data-leave-book]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      handleLeaveParticipation(btn.dataset.leaveBook);
+    });
+  });
+
+  app.querySelectorAll("[data-start-rec]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      handleStartRecReading(btn.dataset.startRec, btn);
     });
   });
 
@@ -1752,13 +1894,55 @@ function renderBookDetail() {
                         }${pCount ? ` (${pCount} ${pCount === 1 ? "participante" : "participantes"})` : ""}
                       </div>
                     </div>
-                    <button type="button" class="btn btn-participate btn-sm ${participating ? "active" : ""}" id="btnParticipateDetail">
-                      ${participating ? "✓ Participando" : "Participar"}
-                    </button>
+                    <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap;">
+                      <button type="button" class="btn btn-participate btn-sm ${participating ? "active" : ""}" id="btnParticipateDetail">
+                        ${participating ? "✓ Participando" : "Participar"}
+                      </button>
+                      ${participating ? `<button type="button" class="btn btn-ghost btn-sm" id="btnLeaveParticipationDetail" title="Desistir desta leitura e remover do seu perfil">Outra hora</button>` : ""}
+                    </div>
                   </div>
                 `;
               })()
-            : ""
+            : (!isRecBook && !book.is_read && user && isUserParticipating(book.id, user.id))
+              ? `
+                <div class="participate-banner">
+                  <div class="participate-banner-info">
+                    <div class="participate-banner-text">
+                      <strong>Você está participando desta leitura</strong>
+                      Este livro aparece em Leitura em andamento no seu perfil.
+                    </div>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnLeaveParticipationDetail">Outra hora</button>
+                </div>
+              `
+              : isRecBook
+                ? (() => {
+                    const match = user ? getUserRecBookMatch(book, user.id) : null;
+                    return `
+                      <div class="participate-banner">
+                        <div class="participate-banner-info">
+                          <div class="participate-banner-text">
+                            <strong>Quer ler esta recomendação?</strong>
+                            ${
+                              match && match.status === "reading"
+                                ? "Este livro já está em Leitura em andamento no seu perfil."
+                                : match
+                                  ? "Este livro já está registrado na sua Estante."
+                                  : "Adicione este livro em Leitura em andamento no seu perfil com um clique."
+                            }
+                          </div>
+                        </div>
+                        ${
+                          match && match.status === "reading"
+                            ? `<span class="rec-status-pill is-reading">📖 Em andamento</span>`
+                            : match
+                              ? `<span class="rec-status-pill is-done">✓ Na sua estante</span>`
+                              : `<button type="button" class="btn btn-primary btn-sm" id="btnStartRecDetail">📖 Começar leitura</button>`
+                        }
+                      </div>
+                    `;
+                  })()
+                : ""
         }
       </div>
     </section>
@@ -1871,6 +2055,12 @@ function renderBookDetail() {
 
   const participateDetailBtn = document.getElementById("btnParticipateDetail");
   if (participateDetailBtn) participateDetailBtn.addEventListener("click", () => handleToggleParticipation(book.id));
+
+  const leaveDetailBtn = document.getElementById("btnLeaveParticipationDetail");
+  if (leaveDetailBtn) leaveDetailBtn.addEventListener("click", () => handleLeaveParticipation(book.id));
+
+  const startRecDetailBtn = document.getElementById("btnStartRecDetail");
+  if (startRecDetailBtn) startRecDetailBtn.addEventListener("click", () => handleStartRecReading(book.id, startRecDetailBtn));
 
   const editBtn = document.getElementById("btnEditBook");
   if (editBtn) {
