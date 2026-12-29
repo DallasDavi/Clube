@@ -321,12 +321,17 @@ function clearGoalFormError() {
 }
 
 function formatGoalSupabaseError(error, fallbackPrefix) {
-  const msg = (error && (error.message || error.details || error.hint)) ? String(error.message || error.details || error.hint) : "erro desconhecido";
-  const code = error && error.code ? String(error.code) : "";
-  if (/user_goals|goal_completions|Could not find the table|does not exist/i.test(msg) || code === "42P01" || code === "PGRST205") {
-    return "As tabelas de metas (user_goals / goal_completions) ainda não foram criadas no Supabase. Rode o SQL no SQL Editor do Supabase.";
+  const msg = (error && error.message) ? String(error.message) : "erro desconhecido";
+  const details = (error && error.details) ? ` (${error.details})` : "";
+  const code = (error && error.code) ? `[${error.code}] ` : "";
+  const raw = `${code}${msg}${details}`;
+  if (
+    error && (error.code === "42P01" || error.code === "PGRST205") ||
+    /Could not find the table|relation "[^"]*(user_goals|goal_completions)[^"]*" does not exist/i.test(msg)
+  ) {
+    return `Tabela de metas não encontrada no Supabase (${raw}).`;
   }
-  return `${fallbackPrefix}: ${msg}`;
+  return `${fallbackPrefix}: ${raw}`;
 }
 
 async function handleSaveGoal(e) {
