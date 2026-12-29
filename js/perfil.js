@@ -713,7 +713,10 @@ function renderProfile() {
       <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
         ${(() => {
           const claimable = isOwnProfile ? getUserClaimableMissionsCount(profile.id) : 0;
-          return `<button type="button" class="btn btn-outline btn-sm profile-missions-btn" id="btnOpenMissionsDrawer">🎯 Missões${claimable > 0 ? `<span class="missions-badge-dot">${claimable}</span>` : ""}</button>`;
+          return `
+            <button type="button" class="btn btn-outline btn-sm profile-missions-btn" id="btnOpenMissionsDrawer">🎯 Missões${claimable > 0 ? `<span class="missions-badge-dot">${claimable}</span>` : ""}</button>
+            <button type="button" class="btn btn-outline btn-sm profile-missions-btn" id="btnOpenGoalsDrawer">📈 Metas</button>
+          `;
         })()}
         ${
           isOwnProfile
@@ -726,6 +729,7 @@ function renderProfile() {
       </div>
     </div>
 
+    <div class="profile-top-grid">
     <section class="profile-card">
       <div class="profile-id">
         <div class="avatar lg">${escapeHtml(getInitials(profile.display_name))}</div>
@@ -756,6 +760,8 @@ function renderProfile() {
         </div>
       </div>
     </section>
+    ${renderProfileGoalsCalendar(profile, isOwnProfile)}
+    </div>
 
     ${(() => {
       const earnedCoins = getUserEarnedCoins(profile.id);
@@ -928,5 +934,9 @@ function renderProfile() {
     });
   });
 
+  const openGoalsBtn = document.getElementById("btnOpenGoalsDrawer");
+  if (openGoalsBtn) openGoalsBtn.addEventListener("click", () => openGoalsDrawer(profile.id));
+
+  attachProfileGoalsCalendarHandlers(app, profile);
   attachCommentDisplayHandlers(app);
 }

@@ -23,7 +23,7 @@ const state = {
   supabase: null,
   authUser: null,
   data: USE_SUPABASE
-    ? { currentUserId: null, profiles: [], books: [], ratings: [], comments: [], commentReactions: [], userBooks: [], schedule: [], participations: [], announcements: [], announcementClaims: [], customMissions: [], missionClaims: [] }
+    ? { currentUserId: null, profiles: [], books: [], ratings: [], comments: [], commentReactions: [], userGoals: [], goalCompletions: [], userBooks: [], schedule: [], participations: [], announcements: [], announcementClaims: [], customMissions: [], missionClaims: [] }
     : defaultDemoData()
 };
 
@@ -93,12 +93,14 @@ async function initSupabase() {
 
 async function fetchSupabaseData() {
   if (!state.supabase) return;
-  const [booksRes, profilesRes, ratingsRes, commentsRes, reactionsRes, userBooksRes, scheduleRes, partRes, annRes, annClaimsRes, missionsRes, missionClaimsRes] = await Promise.all([
+  const [booksRes, profilesRes, ratingsRes, commentsRes, reactionsRes, goalsRes, goalCompRes, userBooksRes, scheduleRes, partRes, annRes, annClaimsRes, missionsRes, missionClaimsRes] = await Promise.all([
     state.supabase.from("books").select("*").order("created_at", { ascending: false }),
     state.supabase.from("profiles").select("*"),
     state.supabase.from("ratings").select("*"),
     state.supabase.from("comments").select("*").order("created_at", { ascending: true }),
     state.supabase.from("comment_reactions").select("*"),
+    state.supabase.from("user_goals").select("*").order("created_at", { ascending: false }),
+    state.supabase.from("goal_completions").select("*").order("completed_date", { ascending: false }),
     state.supabase.from("user_books").select("*").order("created_at", { ascending: false }),
     state.supabase.from("reading_schedule").select("*").order("start_date", { ascending: true }),
     state.supabase.from("book_participations").select("*").order("created_at", { ascending: true }),
@@ -116,6 +118,8 @@ async function fetchSupabaseData() {
   state.data.ratings = ratingsRes.data || [];
   state.data.comments = commentsRes.data || [];
   state.data.commentReactions = reactionsRes && !reactionsRes.error ? (reactionsRes.data || []) : [];
+  state.data.userGoals = goalsRes && !goalsRes.error ? (goalsRes.data || []) : [];
+  state.data.goalCompletions = goalCompRes && !goalCompRes.error ? (goalCompRes.data || []) : [];
   state.data.userBooks = (userBooksRes.data || []).map((b, idx) => ({
     ...b,
     gradient: COVER_GRADIENTS[(idx + 2) % COVER_GRADIENTS.length]

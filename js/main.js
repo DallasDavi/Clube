@@ -270,6 +270,18 @@ document.getElementById("tabMissionsBtn").addEventListener("click", () => {
   }
   openMissionsDrawer(current.id);
 });
+const tabGoalsBtn = document.getElementById("tabGoalsBtn");
+if (tabGoalsBtn) {
+  tabGoalsBtn.addEventListener("click", () => {
+    const current = getCurrentUser();
+    if (!current) {
+      showToast("Entre na sua conta para criar e acompanhar suas metas.");
+      openModal("loginModal");
+      return;
+    }
+    openGoalsDrawer(current.id);
+  });
+}
 document.getElementById("closeMissionsDrawer").addEventListener("click", closeMissionsDrawer);
 document.getElementById("missionsDrawerBackdrop").addEventListener("click", closeMissionsDrawer);
 document.getElementById("btnOpenMissionsManagerFromDrawer").addEventListener("click", openMissionsManagerModal);
