@@ -613,6 +613,41 @@ async function handleIncrementGoalProgress(goalId, delta) {
   }
 }
 
+
+async function handleToggleFeaturedGoal(goalId) {
+  const user = getCurrentUser();
+  if (!user || !goalId) return;
+  const isAlreadyFeatured = String(user.featured_goal_id || "") === String(goalId);
+  const nextGoalId = isAlreadyFeatured ? null : goalId;
+
+  try {
+    if (USE_SUPABASE) {
+      const { error } = await state.supabase
+        .from("profiles")
+        .update({ featured_goal_id: nextGoalId })
+        .eq("id", user.id);
+      if (error) {
+        if (/featured_goal_id|column/i.test(error.message || "")) {
+          showToast("Falta adicionar a coluna featured_goal_id na tabela profiles no Supabase.");
+        } else {
+          showToast("Erro ao destacar meta: " + error.message);
+        }
+        return;
+      }
+      await fetchSupabaseData();
+    } else {
+      user.featured_goal_id = nextGoalId;
+      saveDemoState();
+    }
+    showToast(nextGoalId ? "⭐ Meta destacada no seu perfil!" : "Meta removida do destaque.");
+    renderGoalsDrawer();
+    render({ skipUrlSync: true });
+  } catch (err) {
+    console.error("Erro ao destacar meta:", err);
+    showToast("Erro ao destacar meta: " + (err && err.message ? err.message : String(err)));
+  }
+}
+
 function renderGoalsDrawer() {
   ensureGoalsDrawerDom();
   const profileId = state.goalsDrawerProfileId;
@@ -743,12 +778,16 @@ function renderGoalsDrawer() {
                 </div>
                 ${
                   isOwner
-                    ? `
-                      <div style="display:flex; gap:0.25rem;">
-                        <button type="button" class="btn btn-ghost btn-sm" style="padding:0.15rem 0.4rem; font-size:0.75rem;" data-edit-goal="${escapeHtml(g.id)}">Editar</button>
-                        <button type="button" class="btn btn-ghost btn-sm" style="padding:0.15rem 0.4rem; font-size:0.75rem; color:var(--danger);" data-del-goal="${escapeHtml(g.id)}">Excluir</button>
-                      </div>
-                    `
+                    ? (() => {
+                        const isFeatured = Boolean(current && String(current.featured_goal_id || "") === String(g.id));
+                        return `
+                          <div style="display:flex; gap:0.25rem; align-items:center;">
+                            <button type="button" class="goal-feature-btn ${isFeatured ? "active" : ""}" data-feature-goal="${escapeHtml(g.id)}" title="${isFeatured ? "Remover destaque do perfil" : "Colocar esta meta em destaque no perfil"}">${isFeatured ? "★ Destaque" : "☆ Destacar"}</button>
+                            <button type="button" class="btn btn-ghost btn-sm" style="padding:0.15rem 0.4rem; font-size:0.75rem;" data-edit-goal="${escapeHtml(g.id)}">Editar</button>
+                            <button type="button" class="btn btn-ghost btn-sm" style="padding:0.15rem 0.4rem; font-size:0.75rem; color:var(--danger);" data-del-goal="${escapeHtml(g.id)}">Excluir</button>
+                          </div>
+                        `;
+                      })()
                     : ""
                 }
               </div>
@@ -877,6 +916,10 @@ function renderGoalsDrawer() {
       state.goalFormOpen = true;
       renderGoalsDrawer();
     });
+  });
+
+  bodyEl.querySelectorAll("[data-feature-goal]").forEach((btn) => {
+    btn.addEventListener("click", () => handleToggleFeaturedGoal(btn.dataset.featureGoal));
   });
 
   bodyEl.querySelectorAll("[data-del-goal]").forEach((btn) => {
