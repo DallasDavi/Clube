@@ -163,7 +163,7 @@ const CLUB_GENRES = [
   "Ficção Científica",
   "Clássico",
   "Filosofia",
-  "Mangá",
+  "Mangá/Quadrinhos",
   "Poesia",
   "Infantil",
   "Mitologia",
