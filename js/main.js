@@ -415,13 +415,16 @@ async function fetchGoogleBooks(queryParam, maxResults = 6) {
     .map((item) => {
       const info = item.volumeInfo || {};
       if (!info.title) return null;
+      const thumb = normalizeGoogleCoverUrl(info.imageLinks);
       return {
+        id: item.id || "",
         title: info.title + (info.subtitle ? `: ${info.subtitle}` : ""),
         author: Array.isArray(info.authors) ? info.authors.join(", ") : "",
         publisher: info.publisher || "",
         pages: info.pageCount && Number(info.pageCount) > 0 ? Number(info.pageCount) : "",
         genre: mapExternalCategoriesToClubGenre(info.categories),
-        cover_url: normalizeGoogleCoverUrl(info.imageLinks),
+        thumb_url: thumb,
+        cover_url: thumb,
         synopsis: info.description ? String(info.description).replace(/<[^>]*>/g, "").trim() : "",
         source: "Google Books"
       };
@@ -431,7 +434,8 @@ async function fetchGoogleBooks(queryParam, maxResults = 6) {
 
 async function fetchOpenLibraryBooks(rawQuery, isIsbn) {
   const param = isIsbn ? `isbn=${encodeURIComponent(rawQuery)}` : `q=${encodeURIComponent(rawQuery)}`;
-  const url = `https://openlibrary.org/search.json?${param}&limit=6`;
+  const fields = "key,title,author_name,publisher,number_of_pages_median,cover_i,subject,isbn,edition_key";
+  const url = `https://openlibrary.org/search.json?${param}&fields=${fields}&limit=6`;
   const resp = await fetch(url);
   if (!resp.ok) throw new Error("Open Library HTTP " + resp.status);
   const data = await resp.json();
@@ -439,19 +443,74 @@ async function fetchOpenLibraryBooks(rawQuery, isIsbn) {
   return docs
     .map((d) => {
       if (!d.title) return null;
+      const thumbUrl = d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg` : "";
       const coverUrl = d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg` : "";
+      const publisher = Array.isArray(d.publisher) && d.publisher.length ? d.publisher[0] : "";
+      const pages = d.number_of_pages_median && Number(d.number_of_pages_median) > 0 ? Number(d.number_of_pages_median) : "";
       return {
+        id: d.key || "",
+        edition_key: Array.isArray(d.edition_key) && d.edition_key.length ? d.edition_key[0] : "",
+        isbn: Array.isArray(d.isbn) && d.isbn.length ? d.isbn[0] : "",
         title: d.title,
         author: Array.isArray(d.author_name) ? d.author_name.slice(0, 2).join(", ") : "",
-        publisher: Array.isArray(d.publisher) && d.publisher.length ? d.publisher[0] : "",
-        pages: d.number_of_pages_median && Number(d.number_of_pages_median) > 0 ? Number(d.number_of_pages_median) : "",
+        publisher,
+        pages,
         genre: mapExternalCategoriesToClubGenre(d.subject),
+        thumb_url: thumbUrl,
         cover_url: coverUrl,
         synopsis: "",
         source: "Open Library"
       };
     })
     .filter(Boolean);
+}
+
+async function enrichPickedBook(picked) {
+  const result = { ...picked };
+  if (result.publisher && result.pages) return result;
+
+  // 1. Enriquecer pelo detalhe individual do Google Books
+  if (result.source === "Google Books" && result.id) {
+    try {
+      const resp = await fetch(`https://www.googleapis.com/books/v1/volumes/${encodeURIComponent(result.id)}`);
+      if (resp.ok) {
+        const data = await resp.json();
+        const info = (data && data.volumeInfo) || {};
+        if (!result.publisher && info.publisher) result.publisher = info.publisher;
+        if (!result.pages && info.pageCount && Number(info.pageCount) > 0) result.pages = Number(info.pageCount);
+        if (!result.synopsis && info.description) result.synopsis = String(info.description).replace(/<[^>]*>/g, "").trim();
+      }
+    } catch (_) {}
+  }
+
+  // 2. Enriquecer pela edição específica da Open Library (traz publishers e number_of_pages)
+  if (result.source === "Open Library" && result.edition_key) {
+    try {
+      const resp = await fetch(`https://openlibrary.org/books/${encodeURIComponent(result.edition_key)}.json`);
+      if (resp.ok) {
+        const ed = await resp.json();
+        if (!result.publisher && Array.isArray(ed.publishers) && ed.publishers.length) {
+          result.publisher = ed.publishers[0];
+        }
+        if (!result.pages && ed.number_of_pages && Number(ed.number_of_pages) > 0) {
+          result.pages = Number(ed.number_of_pages);
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 3. Fallback cruzado por ISBN no Google Books se ainda faltar editora ou páginas
+  if ((!result.publisher || !result.pages) && result.isbn) {
+    try {
+      const gb = await fetchGoogleBooks(`isbn:${encodeURIComponent(result.isbn)}`, 2);
+      if (gb.length) {
+        if (!result.publisher && gb[0].publisher) result.publisher = gb[0].publisher;
+        if (!result.pages && gb[0].pages) result.pages = gb[0].pages;
+      }
+    } catch (_) {}
+  }
+
+  return result;
 }
 
 async function searchExternalBooks(rawQuery) {
@@ -493,16 +552,24 @@ function attachBookLookupWidget({ formId, fields, fillSynopsis = false }) {
   const form = document.getElementById(formId);
   if (!form || form.querySelector(".book-lookup-box")) return;
 
+  // Garantir janela flutuante mais larga mesmo se o CSS antigo estiver em cache
+  const modalCard = form.closest(".modal");
+  if (modalCard) {
+    modalCard.style.maxWidth = "700px";
+    modalCard.style.width = "95%";
+  }
+
   const box = document.createElement("div");
   box.className = "book-lookup-box";
+  box.style.cssText = "background:var(--surface-alt,#f5f0e8);border:1px solid var(--border,#e5dfd5);border-radius:10px;padding:0.7rem 0.85rem;margin-bottom:1rem;";
   box.innerHTML = `
-    <label class="book-lookup-label" for="${formId}_lookupInput">🔍 Preencher automaticamente (título, autor ou ISBN)</label>
-    <div class="book-lookup-row">
-      <input type="text" class="input" id="${formId}_lookupInput" placeholder="Ex.: A Cadeira de Prata ou 9788578270698" autocomplete="off" />
-      <button type="button" class="btn btn-outline btn-sm" id="${formId}_lookupBtn">Buscar</button>
+    <label class="book-lookup-label" for="${formId}_lookupInput" style="display:block;font-size:0.8rem;font-weight:700;margin-bottom:0.4rem;">🔍 Preencher automaticamente (título, autor ou ISBN)</label>
+    <div class="book-lookup-row" style="display:flex;gap:0.45rem;align-items:center;">
+      <input type="text" class="input" id="${formId}_lookupInput" placeholder="Ex.: A Cadeira de Prata ou 9788578270698" autocomplete="off" style="flex:1;min-width:0;" />
+      <button type="button" class="btn btn-outline btn-sm" id="${formId}_lookupBtn" style="flex-shrink:0;">Buscar</button>
     </div>
-    <div class="book-lookup-status" id="${formId}_lookupStatus" style="display:none;"></div>
-    <div class="book-lookup-results" id="${formId}_lookupResults" style="display:none;"></div>
+    <div class="book-lookup-status" id="${formId}_lookupStatus" style="display:none;font-size:0.78rem;margin-top:0.4rem;color:var(--ink-muted,#6b6258);"></div>
+    <div class="book-lookup-results" id="${formId}_lookupResults" style="display:none;flex-direction:column;gap:0.35rem;margin-top:0.5rem;max-height:210px;overflow-y:auto;overflow-x:hidden;"></div>
   `;
 
   form.insertBefore(box, form.firstChild);
@@ -547,21 +614,21 @@ function attachBookLookupWidget({ formId, fields, fillSynopsis = false }) {
       return;
     }
 
-    statusEl.textContent = "Clique em um resultado para preencher os campos automaticamente:";
+    statusEl.textContent = "Clique em uma opção para preencher:";
     resultsEl.style.display = "flex";
     resultsEl.innerHTML = items
       .map((item, idx) => {
         const metaParts = [item.author, item.publisher, item.pages ? `${item.pages} págs.` : ""].filter(Boolean);
         return `
-          <button type="button" class="book-lookup-item" data-lookup-idx="${idx}">
+          <button type="button" class="book-lookup-item" data-lookup-idx="${idx}" style="display:flex;align-items:center;gap:0.6rem;width:100%;text-align:left;padding:0.38rem 0.5rem;border-radius:8px;border:1px solid var(--border,#e5dfd5);background:var(--surface,#fff);cursor:pointer;">
             ${
-              item.cover_url
-                ? `<img class="book-lookup-thumb" src="${escapeHtml(item.cover_url)}" alt="" loading="lazy" />`
-                : `<div class="book-lookup-thumb-placeholder">📖</div>`
+              item.thumb_url
+                ? `<img class="book-lookup-thumb" src="${escapeHtml(item.thumb_url)}" alt="" width="32" height="46" loading="lazy" style="width:32px;height:46px;min-width:32px;max-width:32px;object-fit:cover;border-radius:4px;flex-shrink:0;" />`
+                : `<div class="book-lookup-thumb-placeholder" style="width:32px;height:46px;min-width:32px;border-radius:4px;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:var(--surface-alt,#f5f0e8);font-size:0.95rem;">📖</div>`
             }
-            <div class="book-lookup-info">
-              <div class="book-lookup-title">${escapeHtml(item.title)}</div>
-              <div class="book-lookup-meta">${escapeHtml(metaParts.join(" · ") || item.source)}</div>
+            <div class="book-lookup-info" style="min-width:0;flex:1;">
+              <div class="book-lookup-title" style="font-size:0.84rem;font-weight:700;color:var(--ink,#1f1b16);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(item.title)}</div>
+              <div class="book-lookup-meta" style="font-size:0.74rem;color:var(--ink-muted,#6b6258);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:0.08rem;">${escapeHtml(metaParts.join(" · ") || item.source)}</div>
             </div>
           </button>
         `;
@@ -569,9 +636,14 @@ function attachBookLookupWidget({ formId, fields, fillSynopsis = false }) {
       .join("");
 
     resultsEl.querySelectorAll("[data-lookup-idx]").forEach((itemBtn) => {
-      itemBtn.addEventListener("click", () => {
-        const picked = items[Number(itemBtn.dataset.lookupIdx)];
-        if (!picked) return;
+      itemBtn.addEventListener("click", async () => {
+        const basePicked = items[Number(itemBtn.dataset.lookupIdx)];
+        if (!basePicked) return;
+
+        statusEl.textContent = "Carregando editora e número de páginas...";
+        resultsEl.style.display = "none";
+
+        const picked = await enrichPickedBook(basePicked);
 
         const setVal = (id, val) => {
           const el = id ? document.getElementById(id) : null;
@@ -594,9 +666,13 @@ function attachBookLookupWidget({ formId, fields, fillSynopsis = false }) {
           setVal(fields.synopsis, picked.synopsis);
         }
 
-        resultsEl.style.display = "none";
-        statusEl.textContent = `Preenchido com "${picked.title}" (${picked.source}). Você pode editar qualquer campo abaixo.`;
-        showToast("Dados do livro preenchidos! Confira e ajuste se quiser.");
+        const missing = [];
+        if (!picked.publisher) missing.push("editora");
+        if (!picked.pages) missing.push("páginas");
+        statusEl.textContent = missing.length
+          ? `Preenchido com "${picked.title}". Esta edição não informou ${missing.join(" e ")} — complete abaixo se quiser.`
+          : `Preenchido com "${picked.title}" (${picked.source}). Você pode editar qualquer campo abaixo.`;
+        showToast("Dados do livro preenchidos!");
       });
     });
   };
