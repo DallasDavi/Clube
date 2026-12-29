@@ -2827,3 +2827,52 @@ button {
   text-overflow: ellipsis;
   margin-top: 0.08rem;
 }
+
+/* ================= REAÇÕES RÁPIDAS NOS COMENTÁRIOS ================= */
+.comment-reactions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+  margin-bottom: 0.45rem;
+}
+
+.reaction-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.22rem 0.58rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--ink-soft);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease, color 0.15s ease;
+}
+
+.reaction-pill:hover {
+  border-color: var(--accent);
+  background: #fdf9f3;
+  transform: translateY(-1px);
+}
+
+.reaction-pill.active {
+  border-color: rgba(180, 75, 42, 0.55);
+  background: rgba(180, 75, 42, 0.11);
+  color: #8f2f14;
+}
+
+.reaction-pill-emoji {
+  font-size: 0.88rem;
+  line-height: 1;
+}
+
+.reaction-pill-count {
+  font-weight: 700;
+  font-size: 0.75rem;
+  padding-left: 0.12rem;
+}
