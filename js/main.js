@@ -363,7 +363,7 @@ window.addEventListener("popstate", () => {
 });
 
 
-/* ================= BUSCA AUTOMÁTICA DE LIVROS (GOOGLE BOOKS / OPEN LIBRARY) ================= */
+/* ================= BUSCA AUTOMÁTICA DE LIVROS EM PORTUGUÊS (BRASILAPI / GOOGLE BOOKS / OPEN LIBRARY) ================= */
 function mapExternalCategoriesToClubGenre(categories) {
   const joined = (Array.isArray(categories) ? categories.join(" ") : String(categories || "")).toLowerCase();
   if (!joined.trim()) return "";
@@ -405,8 +405,41 @@ function normalizeGoogleCoverUrl(imageLinks) {
     .replace(/&edge=curl/gi, "");
 }
 
-async function fetchGoogleBooks(queryParam, maxResults = 6) {
-  const url = `https://www.googleapis.com/books/v1/volumes?q=${queryParam}&maxResults=${maxResults}&printType=books`;
+function pickBrazilianIsbn(isbns) {
+  if (!Array.isArray(isbns)) return "";
+  const cleaned = isbns.map((x) => String(x || "").replace(/[^0-9Xx]/g, "")).filter(Boolean);
+  const br13 = cleaned.find((x) => /^978(85|65)\d{8}$/.test(x));
+  if (br13) return br13;
+  const any13 = cleaned.find((x) => /^97[89]\d{10}$/.test(x));
+  return any13 || cleaned[0] || "";
+}
+
+async function fetchBrasilApiByIsbn(isbn) {
+  const digits = String(isbn || "").replace(/[^0-9]/g, "");
+  if (!digits || digits.length !== 13) return null;
+  const resp = await fetch(`https://brasilapi.com.br/api/isbn/v1/${encodeURIComponent(digits)}`);
+  if (!resp.ok) return null;
+  const d = await resp.json();
+  if (!d || !d.title) return null;
+  const cover = d.cover_url ? String(d.cover_url).replace(/^http:\/\//i, "https://") : "";
+  return {
+    id: d.isbn || digits,
+    isbn: d.isbn || digits,
+    title: d.title + (d.subtitle ? `: ${d.subtitle}` : ""),
+    author: Array.isArray(d.authors) ? d.authors.join(", ") : "",
+    publisher: d.publisher || "",
+    pages: d.page_count && Number(d.page_count) > 0 ? Number(d.page_count) : "",
+    genre: mapExternalCategoriesToClubGenre(d.subjects),
+    thumb_url: cover,
+    cover_url: cover,
+    synopsis: d.synopsis ? String(d.synopsis).replace(/<[^>]*>/g, "").trim() : "",
+    source: "BrasilAPI (CBL)"
+  };
+}
+
+async function fetchGoogleBooksPt(queryParam, maxResults = 6, strictPt = true) {
+  const langParam = strictPt ? "&langRestrict=pt" : "";
+  const url = `https://www.googleapis.com/books/v1/volumes?q=${queryParam}${langParam}&maxResults=${maxResults}&printType=books`;
   const resp = await fetch(url);
   if (!resp.ok) throw new Error("Google Books HTTP " + resp.status);
   const data = await resp.json();
@@ -415,9 +448,16 @@ async function fetchGoogleBooks(queryParam, maxResults = 6) {
     .map((item) => {
       const info = item.volumeInfo || {};
       if (!info.title) return null;
+      if (strictPt && info.language && !String(info.language).toLowerCase().startsWith("pt")) {
+        return null;
+      }
       const thumb = normalizeGoogleCoverUrl(info.imageLinks);
+      const ids = Array.isArray(info.industryIdentifiers)
+        ? info.industryIdentifiers.map((x) => x.identifier)
+        : [];
       return {
         id: item.id || "",
+        isbn: pickBrazilianIsbn(ids),
         title: info.title + (info.subtitle ? `: ${info.subtitle}` : ""),
         author: Array.isArray(info.authors) ? info.authors.join(", ") : "",
         publisher: info.publisher || "",
@@ -432,26 +472,51 @@ async function fetchGoogleBooks(queryParam, maxResults = 6) {
     .filter(Boolean);
 }
 
-async function fetchOpenLibraryBooks(rawQuery, isIsbn) {
-  const param = isIsbn ? `isbn=${encodeURIComponent(rawQuery)}` : `q=${encodeURIComponent(rawQuery)}`;
-  const fields = "key,title,author_name,publisher,number_of_pages_median,cover_i,subject,isbn,edition_key";
-  const url = `https://openlibrary.org/search.json?${param}&fields=${fields}&limit=6`;
+async function fetchOpenLibraryBooksPt(rawQuery, isIsbn) {
+  const qStr = isIsbn
+    ? `isbn:${rawQuery}`
+    : `${rawQuery} language:por`;
+  const fields = "key,title,author_name,subject,number_of_pages_median,cover_i,editions,editions.key,editions.title,editions.subtitle,editions.publisher,editions.number_of_pages,editions.cover_i,editions.language,editions.isbn";
+  const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(qStr)}&lang=pt&fields=${fields}&limit=6`;
   const resp = await fetch(url);
   if (!resp.ok) throw new Error("Open Library HTTP " + resp.status);
   const data = await resp.json();
   const docs = Array.isArray(data.docs) ? data.docs : [];
   return docs
     .map((d) => {
-      if (!d.title) return null;
-      const thumbUrl = d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg` : "";
-      const coverUrl = d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg` : "";
-      const publisher = Array.isArray(d.publisher) && d.publisher.length ? d.publisher[0] : "";
-      const pages = d.number_of_pages_median && Number(d.number_of_pages_median) > 0 ? Number(d.number_of_pages_median) : "";
+      const edDocs = d.editions && Array.isArray(d.editions.docs) ? d.editions.docs : [];
+      const ptEd =
+        edDocs.find((ed) => Array.isArray(ed.language) && ed.language.includes("por")) ||
+        edDocs[0] ||
+        null;
+
+      // Exigir edição em português quando a busca for por título/autor
+      if (!isIsbn && ptEd && Array.isArray(ptEd.language) && ptEd.language.length && !ptEd.language.includes("por")) {
+        return null;
+      }
+
+      const rawTitle = (ptEd && ptEd.title) || d.title || "";
+      if (!rawTitle) return null;
+      const fullTitle = rawTitle + (ptEd && ptEd.subtitle ? `: ${ptEd.subtitle}` : "");
+
+      const coverId = (ptEd && ptEd.cover_i) || d.cover_i || null;
+      const thumbUrl = coverId ? `https://covers.openlibrary.org/b/id/${coverId}-M.jpg` : "";
+      const coverUrl = coverId ? `https://covers.openlibrary.org/b/id/${coverId}-L.jpg` : "";
+
+      const edPublishers = ptEd && Array.isArray(ptEd.publisher) ? ptEd.publisher : [];
+      const publisher = edPublishers.length ? edPublishers[0] : "";
+      const pages =
+        (ptEd && ptEd.number_of_pages && Number(ptEd.number_of_pages) > 0 ? Number(ptEd.number_of_pages) : "") ||
+        (d.number_of_pages_median && Number(d.number_of_pages_median) > 0 ? Number(d.number_of_pages_median) : "");
+
+      const edKey = ptEd && ptEd.key ? String(ptEd.key).replace(/^\/books\//, "") : "";
+      const isbn = pickBrazilianIsbn(ptEd && ptEd.isbn ? ptEd.isbn : []);
+
       return {
         id: d.key || "",
-        edition_key: Array.isArray(d.edition_key) && d.edition_key.length ? d.edition_key[0] : "",
-        isbn: Array.isArray(d.isbn) && d.isbn.length ? d.isbn[0] : "",
-        title: d.title,
+        edition_key: edKey,
+        isbn,
+        title: fullTitle,
         author: Array.isArray(d.author_name) ? d.author_name.slice(0, 2).join(", ") : "",
         publisher,
         pages,
@@ -459,7 +524,7 @@ async function fetchOpenLibraryBooks(rawQuery, isIsbn) {
         thumb_url: thumbUrl,
         cover_url: coverUrl,
         synopsis: "",
-        source: "Open Library"
+        source: "Open Library (PT)"
       };
     })
     .filter(Boolean);
@@ -467,10 +532,23 @@ async function fetchOpenLibraryBooks(rawQuery, isIsbn) {
 
 async function enrichPickedBook(picked) {
   const result = { ...picked };
-  if (result.publisher && result.pages) return result;
 
-  // 1. Enriquecer pelo detalhe individual do Google Books
-  if (result.source === "Google Books" && result.id) {
+  // 1. Se tiver ISBN-13 brasileiro, tentar BrasilAPI (CBL / Mercado Editorial) para editora, páginas, capa e sinopse oficiais
+  if ((!result.publisher || !result.pages || !result.cover_url || !result.synopsis) && result.isbn && result.source !== "BrasilAPI (CBL)") {
+    try {
+      const br = await fetchBrasilApiByIsbn(result.isbn);
+      if (br) {
+        if (!result.publisher && br.publisher) result.publisher = br.publisher;
+        if (!result.pages && br.pages) result.pages = br.pages;
+        if (!result.cover_url && br.cover_url) result.cover_url = br.cover_url;
+        if (!result.synopsis && br.synopsis) result.synopsis = br.synopsis;
+        if (!result.genre && br.genre) result.genre = br.genre;
+      }
+    } catch (_) {}
+  }
+
+  // 2. Detalhe individual do Google Books
+  if ((!result.publisher || !result.pages) && result.source === "Google Books" && result.id) {
     try {
       const resp = await fetch(`https://www.googleapis.com/books/v1/volumes/${encodeURIComponent(result.id)}`);
       if (resp.ok) {
@@ -483,8 +561,8 @@ async function enrichPickedBook(picked) {
     } catch (_) {}
   }
 
-  // 2. Enriquecer pela edição específica da Open Library (traz publishers e number_of_pages)
-  if (result.source === "Open Library" && result.edition_key) {
+  // 3. Edição específica da Open Library (traz publishers e number_of_pages)
+  if ((!result.publisher || !result.pages) && result.source === "Open Library (PT)" && result.edition_key) {
     try {
       const resp = await fetch(`https://openlibrary.org/books/${encodeURIComponent(result.edition_key)}.json`);
       if (resp.ok) {
@@ -499,17 +577,6 @@ async function enrichPickedBook(picked) {
     } catch (_) {}
   }
 
-  // 3. Fallback cruzado por ISBN no Google Books se ainda faltar editora ou páginas
-  if ((!result.publisher || !result.pages) && result.isbn) {
-    try {
-      const gb = await fetchGoogleBooks(`isbn:${encodeURIComponent(result.isbn)}`, 2);
-      if (gb.length) {
-        if (!result.publisher && gb[0].publisher) result.publisher = gb[0].publisher;
-        if (!result.pages && gb[0].pages) result.pages = gb[0].pages;
-      }
-    } catch (_) {}
-  }
-
   return result;
 }
 
@@ -520,28 +587,36 @@ async function searchExternalBooks(rawQuery) {
   const isIsbn = /^(97[89])?\d{9}[\dXx]$/.test(digitsOnly);
 
   let results = [];
-  try {
-    if (isIsbn) {
-      results = await fetchGoogleBooks(`isbn:${encodeURIComponent(digitsOnly)}`, 5);
-    } else {
-      results = await fetchGoogleBooks(`${encodeURIComponent(clean)}&langRestrict=pt`, 6);
-      if (results.length < 2) {
-        const extra = await fetchGoogleBooks(encodeURIComponent(clean), 6);
-        const seen = new Set(results.map((r) => (r.title + "|" + r.author).toLowerCase()));
-        extra.forEach((item) => {
-          const key = (item.title + "|" + item.author).toLowerCase();
-          if (!seen.has(key)) {
-            seen.add(key);
-            results.push(item);
-          }
-        });
-      }
-    }
-  } catch (_) {}
 
+  // Para ISBN-13, BrasilAPI (CBL) vem primeiro com dados brasileiros exatos
+  if (isIsbn && digitsOnly.length === 13) {
+    try {
+      const brItem = await fetchBrasilApiByIsbn(digitsOnly);
+      if (brItem) results.push(brItem);
+    } catch (_) {}
+  }
+
+  // Google Books estritamente em português
   if (!results.length) {
     try {
-      results = await fetchOpenLibraryBooks(isIsbn ? digitsOnly : clean, isIsbn);
+      results = isIsbn
+        ? await fetchGoogleBooksPt(`isbn:${encodeURIComponent(digitsOnly)}`, 5, false)
+        : await fetchGoogleBooksPt(encodeURIComponent(clean), 6, true);
+    } catch (_) {}
+  }
+
+  // Open Library filtrando somente edições em português
+  if (results.length < 3) {
+    try {
+      const olItems = await fetchOpenLibraryBooksPt(isIsbn ? digitsOnly : clean, isIsbn);
+      const seen = new Set(results.map((r) => (r.title + "|" + r.author).toLowerCase()));
+      olItems.forEach((item) => {
+        const key = (item.title + "|" + item.author).toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          results.push(item);
+        }
+      });
     } catch (_) {}
   }
 
@@ -552,7 +627,6 @@ function attachBookLookupWidget({ formId, fields, fillSynopsis = false }) {
   const form = document.getElementById(formId);
   if (!form || form.querySelector(".book-lookup-box")) return;
 
-  // Garantir janela flutuante mais larga mesmo se o CSS antigo estiver em cache
   const modalCard = form.closest(".modal");
   if (modalCard) {
     modalCard.style.maxWidth = "700px";
@@ -563,9 +637,9 @@ function attachBookLookupWidget({ formId, fields, fillSynopsis = false }) {
   box.className = "book-lookup-box";
   box.style.cssText = "background:var(--surface-alt,#f5f0e8);border:1px solid var(--border,#e5dfd5);border-radius:10px;padding:0.7rem 0.85rem;margin-bottom:1rem;";
   box.innerHTML = `
-    <label class="book-lookup-label" for="${formId}_lookupInput" style="display:block;font-size:0.8rem;font-weight:700;margin-bottom:0.4rem;">🔍 Preencher automaticamente (título, autor ou ISBN)</label>
+    <label class="book-lookup-label" for="${formId}_lookupInput" style="display:block;font-size:0.8rem;font-weight:700;margin-bottom:0.4rem;">🔍 Buscar edição em português (título, autor ou ISBN)</label>
     <div class="book-lookup-row" style="display:flex;gap:0.45rem;align-items:center;">
-      <input type="text" class="input" id="${formId}_lookupInput" placeholder="Ex.: A Cadeira de Prata ou 9788578270698" autocomplete="off" style="flex:1;min-width:0;" />
+      <input type="text" class="input" id="${formId}_lookupInput" placeholder="Ex.: A Cadeira de Prata ou 9788535914849" autocomplete="off" style="flex:1;min-width:0;" />
       <button type="button" class="btn btn-outline btn-sm" id="${formId}_lookupBtn" style="flex-shrink:0;">Buscar</button>
     </div>
     <div class="book-lookup-status" id="${formId}_lookupStatus" style="display:none;font-size:0.78rem;margin-top:0.4rem;color:var(--ink-muted,#6b6258);"></div>
@@ -601,7 +675,7 @@ function attachBookLookupWidget({ formId, fields, fillSynopsis = false }) {
     btn.disabled = true;
     btn.textContent = "Buscando...";
     statusEl.style.display = "block";
-    statusEl.textContent = "Consultando catálogo de livros...";
+    statusEl.textContent = "Buscando edições em português...";
     resultsEl.style.display = "none";
     resultsEl.innerHTML = "";
 
@@ -610,11 +684,11 @@ function attachBookLookupWidget({ formId, fields, fillSynopsis = false }) {
     btn.textContent = "Buscar";
 
     if (!items.length) {
-      statusEl.textContent = "Nenhum livro encontrado. Tente outro termo ou preencha manualmente abaixo.";
+      statusEl.textContent = "Nenhuma edição em português encontrada. Tente buscar pelo ISBN (código de barras) ou preencha manualmente abaixo.";
       return;
     }
 
-    statusEl.textContent = "Clique em uma opção para preencher:";
+    statusEl.textContent = "Clique em uma edição em português para preencher:";
     resultsEl.style.display = "flex";
     resultsEl.innerHTML = items
       .map((item, idx) => {
@@ -645,25 +719,28 @@ function attachBookLookupWidget({ formId, fields, fillSynopsis = false }) {
 
         const picked = await enrichPickedBook(basePicked);
 
-        const setVal = (id, val) => {
+        // Sempre limpar/substituir os campos principais para não sobrar dados de outro livro
+        const setOrClear = (id, val) => {
           const el = id ? document.getElementById(id) : null;
-          if (el && val !== "" && val !== null && val !== undefined) el.value = val;
+          if (!el) return;
+          el.value = val !== null && val !== undefined ? String(val) : "";
         };
 
-        setVal(fields.title, picked.title);
-        setVal(fields.author, picked.author);
-        setVal(fields.publisher, picked.publisher);
-        setVal(fields.pages, picked.pages);
-        setVal(fields.coverUrl, picked.cover_url);
-        if (picked.genre && fields.genre) {
+        setOrClear(fields.title, picked.title || "");
+        setOrClear(fields.author, picked.author || "");
+        setOrClear(fields.publisher, picked.publisher || "");
+        setOrClear(fields.pages, picked.pages || "");
+        setOrClear(fields.coverUrl, picked.cover_url || "");
+
+        if (fields.genre) {
           const genreEl = document.getElementById(fields.genre);
           if (genreEl) {
-            const hasOpt = Array.from(genreEl.options).some((o) => o.value === picked.genre);
-            if (hasOpt) genreEl.value = picked.genre;
+            const hasOpt = picked.genre && Array.from(genreEl.options).some((o) => o.value === picked.genre);
+            genreEl.value = hasOpt ? picked.genre : (genreEl.options[0] ? genreEl.options[0].value : "");
           }
         }
-        if (fillSynopsis && fields.synopsis && picked.synopsis) {
-          setVal(fields.synopsis, picked.synopsis);
+        if (fillSynopsis && fields.synopsis) {
+          setOrClear(fields.synopsis, picked.synopsis || "");
         }
 
         const missing = [];
