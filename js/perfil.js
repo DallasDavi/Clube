@@ -594,6 +594,7 @@ function renderProfile() {
                         }
                       </div>
                       ${renderCommentBodyHtml(rev, true)}
+                      ${renderCommentReactionsHtml(rev.id)}
                     </div>
                   `
                 )
