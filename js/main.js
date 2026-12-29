@@ -352,8 +352,14 @@ if (accountPwdForm) accountPwdForm.addEventListener("submit", handleUpdateAccoun
 const profileBioEl = document.getElementById("profileBio");
 if (profileBioEl) {
   profileBioEl.addEventListener("input", () => {
+    if (profileBioEl.value.length > 90) {
+      profileBioEl.value = profileBioEl.value.slice(0, 90);
+    }
     const counter = document.getElementById("profileBioCounter");
-    if (counter) counter.textContent = `${profileBioEl.value.length} / 90`;
+    if (counter) {
+      counter.textContent = `${profileBioEl.value.length} / 90`;
+      counter.style.color = profileBioEl.value.length >= 90 ? "var(--danger)" : "";
+    }
   });
 }
 
