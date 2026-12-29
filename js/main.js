@@ -13,10 +13,18 @@ function renderHeader() {
 
   if (user) {
     html += `
-      <button type="button" class="btn btn-outline btn-sm" id="btnMyProfile">
-        <span>${escapeHtml(user.display_name)}</span>
-        ${mod ? `<span class="mod-tag">Mod</span>` : ""}
-      </button>
+      <div class="user-menu-wrap" id="userMenuWrap">
+        <button type="button" class="btn btn-outline btn-sm user-menu-trigger" id="btnMyProfile" aria-haspopup="true" aria-expanded="false">
+          <span>${escapeHtml(user.display_name)}</span>
+          ${mod ? `<span class="mod-tag">Mod</span>` : ""}
+          <span class="user-menu-caret">▾</span>
+        </button>
+        <div class="user-menu-dropdown" id="userMenuDropdown" role="menu">
+          <button type="button" class="user-menu-item" id="menuGoProfile" role="menuitem">👤 Ver perfil</button>
+          <button type="button" class="user-menu-item" id="menuEditProfile" role="menuitem">✏️ Editar perfil</button>
+          <button type="button" class="user-menu-item" id="menuAccountSettings" role="menuitem">🔐 Dados da conta e senha</button>
+        </div>
+      </div>
       <button type="button" class="btn btn-ghost btn-sm" id="btnLogout">Sair</button>
     `;
   } else {
@@ -29,12 +37,41 @@ function renderHeader() {
   if (addBtn) addBtn.addEventListener("click", () => openAddBookModal());
 
   const myProfBtn = document.getElementById("btnMyProfile");
-  if (myProfBtn) {
-    myProfBtn.addEventListener("click", () => {
-      state.view = "profile";
-      state.activeProfileId = user.id;
-      render();
+  const userDropdown = document.getElementById("userMenuDropdown");
+  const closeUserDropdown = () => {
+    if (userDropdown) userDropdown.classList.remove("open");
+    if (myProfBtn) myProfBtn.setAttribute("aria-expanded", "false");
+  };
+  if (myProfBtn && userDropdown) {
+    myProfBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = !userDropdown.classList.contains("open");
+      userDropdown.classList.toggle("open", willOpen);
+      myProfBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
     });
+    const goProf = document.getElementById("menuGoProfile");
+    if (goProf) {
+      goProf.addEventListener("click", () => {
+        closeUserDropdown();
+        state.view = "profile";
+        state.activeProfileId = user.id;
+        render();
+      });
+    }
+    const editProf = document.getElementById("menuEditProfile");
+    if (editProf) {
+      editProf.addEventListener("click", () => {
+        closeUserDropdown();
+        openEditProfileModal();
+      });
+    }
+    const accBtn = document.getElementById("menuAccountSettings");
+    if (accBtn) {
+      accBtn.addEventListener("click", () => {
+        closeUserDropdown();
+        openAccountModal();
+      });
+    }
   }
 
   const logoutBtn = document.getElementById("btnLogout");
@@ -252,6 +289,7 @@ document.getElementById("btnQuickReader").addEventListener("click", () => {
 document.getElementById("closeLoginModal").addEventListener("click", () => closeModal("loginModal"));
 document.getElementById("closeBookModal").addEventListener("click", () => closeModal("bookModal"));
 document.getElementById("closeProfileModal").addEventListener("click", () => closeModal("profileModal"));
+document.getElementById("closeAccountModal").addEventListener("click", () => closeModal("accountModal"));
 document.getElementById("closeUserBookModal").addEventListener("click", () => closeModal("userBookModal"));
 document.getElementById("closeRecBookModal").addEventListener("click", () => closeModal("recBookModal"));
 document.getElementById("closeStartDateModal").addEventListener("click", () => closeModal("startDateModal"));
@@ -292,7 +330,7 @@ document.getElementById("missionMetricSelect").addEventListener("change", (e) =>
   document.getElementById("missionGenreGroup").style.display = e.target.value === "genero" ? "block" : "none";
 });
 
-["loginModal", "bookModal", "profileModal", "userBookModal", "recBookModal", "startDateModal", "readingStatusModal", "scheduleModal", "coinConfigModal", "coinsModal", "announcementModal", "announcementHistoryModal", "missionsManagerModal"].forEach((id) => {
+["loginModal", "bookModal", "profileModal", "accountModal", "userBookModal", "recBookModal", "startDateModal", "readingStatusModal", "scheduleModal", "coinConfigModal", "coinsModal", "announcementModal", "announcementHistoryModal", "missionsManagerModal"].forEach((id) => {
   document.getElementById(id).addEventListener("click", (e) => {
     if (e.target.id === id) closeModal(id);
   });
@@ -304,6 +342,51 @@ document.querySelectorAll("[data-auth-mode]").forEach((btn) => {
 document.getElementById("loginForm").addEventListener("submit", handleLoginSubmit);
 document.getElementById("bookForm").addEventListener("submit", handleSaveBook);
 document.getElementById("profileForm").addEventListener("submit", handleSaveProfile);
+document.getElementById("accountPasswordForm").addEventListener("submit", handleUpdateAccountPassword);
+
+document.getElementById("profileBio").addEventListener("input", () => {
+  const el = document.getElementById("profileBio");
+  const counter = document.getElementById("profileBioCounter");
+  if (el && counter) counter.textContent = `${el.value.length} / 90`;
+});
+
+document.getElementById("btnManageGoalsFromProfile").addEventListener("click", () => {
+  const u = getCurrentUser();
+  if (!u) return;
+  closeModal("profileModal");
+  openGoalsDrawer(u.id);
+});
+
+document.getElementById("btnOpenCurrentReadingBook").addEventListener("click", () => {
+  const typedTitle = (document.getElementById("profileCurrentReading").value || "").trim();
+  closeModal("profileModal");
+  openUserBookModal(null, "reading", typedTitle);
+});
+
+document.getElementById("userBookStatus").addEventListener("change", () => {
+  if (typeof syncUserBookModalLabels === "function") syncUserBookModalLabels();
+});
+
+document.addEventListener("click", (e) => {
+  const wrap = document.getElementById("userMenuWrap");
+  const dd = document.getElementById("userMenuDropdown");
+  const btn = document.getElementById("btnMyProfile");
+  if (dd && dd.classList.contains("open") && wrap && !wrap.contains(e.target)) {
+    dd.classList.remove("open");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    const dd = document.getElementById("userMenuDropdown");
+    const btn = document.getElementById("btnMyProfile");
+    if (dd && dd.classList.contains("open")) {
+      dd.classList.remove("open");
+      if (btn) btn.setAttribute("aria-expanded", "false");
+    }
+  }
+});
 document.getElementById("userBookForm").addEventListener("submit", handleSaveUserBook);
 document.getElementById("recBookForm").addEventListener("submit", handleSaveRecBook);
 
