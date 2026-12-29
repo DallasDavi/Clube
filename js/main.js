@@ -86,7 +86,121 @@ function renderHeader() {
   }
 }
 
-function render() {
+function buildShareUrl(paramsObj = {}) {
+  const url = new URL(window.location.href);
+  url.search = "";
+  url.hash = "";
+  Object.entries(paramsObj).forEach(([k, v]) => {
+    if (v !== null && v !== undefined && v !== "") {
+      url.searchParams.set(k, String(v));
+    }
+  });
+  return url.toString();
+}
+
+function buildRelativeUrlForState() {
+  const basePath = window.location.pathname || "/";
+  const params = new URLSearchParams();
+  if (state.view === "book" && state.activeBookId) {
+    params.set("livro", state.activeBookId);
+  } else if (state.view === "profile" && state.activeProfileId) {
+    params.set("perfil", state.activeProfileId);
+  } else if (state.view === "catalog") {
+    if (state.activeTab === "schedule") params.set("aba", "cronograma");
+    else if (state.activeTab === "recommendations") params.set("aba", "recomendacoes");
+  }
+  const qs = params.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
+}
+
+function updateDocumentTitle() {
+  const baseTitle = "Clube de Resenhas · Gente Lendo Gera Gente Lendo";
+  if (state.view === "book" && state.activeBookId) {
+    const b = (state.data.books || []).find((item) => item.id === state.activeBookId);
+    document.title = b ? `${b.title} — Clube de Resenhas` : baseTitle;
+  } else if (state.view === "profile" && state.activeProfileId) {
+    const p = (state.data.profiles || []).find((item) => item.id === state.activeProfileId);
+    document.title = p ? `${p.display_name} — Clube de Resenhas` : baseTitle;
+  } else if (state.view === "catalog" && state.activeTab === "schedule") {
+    document.title = "Cronograma — Clube de Resenhas";
+  } else if (state.view === "catalog" && state.activeTab === "recommendations") {
+    document.title = "Recomendações — Clube de Resenhas";
+  } else {
+    document.title = baseTitle;
+  }
+}
+
+function syncUrlWithState(replace = false) {
+  updateDocumentTitle();
+  if (window.location.protocol === "file:" || !window.history || !window.history.pushState) return;
+  const target = buildRelativeUrlForState();
+  const current = (window.location.pathname || "/") + (window.location.search || "");
+  if (target === current) return;
+  try {
+    if (replace) window.history.replaceState(null, "", target);
+    else window.history.pushState(null, "", target);
+  } catch (_) {}
+}
+
+function applyStateFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const livroId = params.get("livro");
+  const perfilId = params.get("perfil");
+  const aba = (params.get("aba") || "").toLowerCase();
+
+  if (livroId) {
+    const foundBook = (state.data.books || []).find((b) => String(b.id) === String(livroId));
+    if (foundBook) {
+      state.view = "book";
+      state.activeBookId = foundBook.id;
+      state.activeTab = foundBook.section === "recommendations" ? "recommendations" : "club";
+      return;
+    }
+    showToast("Livro não encontrado.");
+  }
+
+  if (perfilId) {
+    const foundProfile = (state.data.profiles || []).find((p) => String(p.id) === String(perfilId));
+    if (foundProfile) {
+      state.view = "profile";
+      state.activeProfileId = foundProfile.id;
+      return;
+    }
+    showToast("Perfil não encontrado.");
+  }
+
+  state.view = "catalog";
+  state.activeBookId = null;
+  if (aba === "cronograma" || aba === "schedule") state.activeTab = "schedule";
+  else if (aba === "recomendacoes" || aba === "recommendations") state.activeTab = "recommendations";
+  else state.activeTab = "club";
+}
+
+async function copyShareLink(url, successMsg = "Link copiado!") {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(url);
+      showToast(successMsg);
+      return;
+    }
+  } catch (_) {}
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = url;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    document.body.removeChild(ta);
+    showToast(successMsg);
+  } catch (_) {
+    showToast("Copie o endereço pela barra do navegador.");
+  }
+}
+
+function render(options = {}) {
   renderHeader();
   if (state.view === "book") {
     renderBookDetail();
@@ -94,6 +208,11 @@ function render() {
     renderProfile();
   } else {
     renderCatalog();
+  }
+  if (!options || !options.skipUrlSync) {
+    syncUrlWithState(Boolean(options && options.replaceUrl));
+  } else {
+    updateDocumentTitle();
   }
 }
 
@@ -238,6 +357,11 @@ document.querySelectorAll("[data-ann-preset]").forEach((btn) => {
 });
 
 /* ================= INICIALIZAÇÃO ================= */
+window.addEventListener("popstate", () => {
+  applyStateFromUrl();
+  render({ skipUrlSync: true });
+});
+
 async function boot() {
   if (USE_SUPABASE) {
     const banner = document.getElementById("demoBanner");
@@ -247,7 +371,8 @@ async function boot() {
   } else {
     loadDemoState();
   }
-  render();
+  applyStateFromUrl();
+  render({ replaceUrl: true });
 }
 
 boot();
