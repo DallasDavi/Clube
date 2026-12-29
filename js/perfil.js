@@ -627,6 +627,64 @@ function renderProfile() {
   const personalBooks = (state.data.userBooks || []).filter((b) => b.user_id === profile.id);
   const totalPersonalPages = personalBooks.reduce((sum, b) => sum + (Number(b.pages) || 0), 0);
 
+  const nowDate = new Date();
+  const currentYear = nowDate.getFullYear();
+  const currentMonthIdx = nowDate.getMonth();
+  const currentMonthKey = `${currentYear}-${String(currentMonthIdx + 1).padStart(2, "0")}`;
+
+  const booksThisYearArr = personalBooks.filter((b) => {
+    if (!b.created_at) return false;
+    const d = new Date(b.created_at);
+    return !Number.isNaN(d.getTime()) && d.getFullYear() === currentYear;
+  });
+  const booksThisYear = booksThisYearArr.length;
+  const pagesThisYear = booksThisYearArr.reduce((sum, b) => sum + (Number(b.pages) || 0), 0);
+  const booksWithPagesCount = personalBooks.filter((b) => Number(b.pages) > 0).length;
+  const avgPagesPerBook = booksWithPagesCount ? Math.round(totalPersonalPages / booksWithPagesCount) : 0;
+
+  let monthsActive = 1;
+  if (booksThisYearArr.length) {
+    const earliestMonth = booksThisYearArr.reduce((minM, b) => {
+      const m = new Date(b.created_at).getMonth();
+      return m < minM ? m : minM;
+    }, currentMonthIdx);
+    monthsActive = Math.max(1, currentMonthIdx - earliestMonth + 1);
+  }
+  const pagesPerMonth = Math.round(pagesThisYear / monthsActive);
+  const booksPerMonth = (booksThisYear / monthsActive).toFixed(1).replace(".", ",");
+
+  const goalStreak = typeof getUserGoalStreak === "function" ? getUserGoalStreak(profile.id) : 0;
+  const visibleGoalIdsForMonth = new Set(
+    (typeof getVisibleGoalsForUser === "function" ? getVisibleGoalsForUser(profile.id) : []).map((g) => String(g.id))
+  );
+  const completedDaysThisMonth = new Set(
+    (state.data.goalCompletions || [])
+      .filter((c) => {
+        if (String(c.user_id) !== String(profile.id)) return false;
+        if (visibleGoalIdsForMonth.size && !visibleGoalIdsForMonth.has(String(c.goal_id))) return false;
+        return String(c.completed_date || "").slice(0, 7) === currentMonthKey;
+      })
+      .map((c) => String(c.completed_date).slice(0, 10))
+  ).size;
+
+  const genreCounts = {};
+  const addGenreCount = (g) => {
+    const clean = (g || "").trim();
+    if (!clean || clean === "Recomendação" || clean === "Leitura pessoal") return;
+    genreCounts[clean] = (genreCounts[clean] || 0) + 1;
+  };
+  personalBooks.forEach((b) => addGenreCount(b.genre));
+  userRatings.forEach((r) => {
+    const clubBook = state.data.books.find((b) => b.id === r.book_id);
+    if (clubBook) addGenreCount(clubBook.genre);
+  });
+  const topGenreEntry = Object.entries(genreCounts).sort((a, b) => b[1] - a[1])[0] || null;
+  const userReviewsCount = (state.data.comments || []).filter((c) => c.user_id === profile.id && !c.parent_id).length;
+
+  const defaultBioText = isOwnProfile
+    ? 'Leitor(a) participante do Clube de Resenhas. (Para alterar este e outros campos, clique em "Editar meu perfil")'
+    : "Leitor(a) participante do Clube de Resenhas.";
+
   const profilePills = [];
   if (profile.current_reading) {
     profilePills.push(`<span class="profile-pill"><strong>Lendo agora:</strong> ${escapeHtml(profile.current_reading)}</span>`);
@@ -733,80 +791,95 @@ function renderProfile() {
     <section class="profile-card">
       <div class="profile-id">
         <div class="avatar lg">${escapeHtml(getInitials(profile.display_name))}</div>
-        <div>
+        <div style="min-width:0; flex:1;">
           <h1 style="display:flex; align-items:center; flex-wrap:wrap; gap:0.25rem;">${escapeHtml(profile.display_name)}${renderInlinePrimaryCoin(profile.id, true)} ${isModerator(profile) ? `<span class="mod-tag">Moderador</span>` : ""}</h1>
-          <p style="color:var(--ink-muted); margin-top:0.25rem; max-width:520px;">
-            ${profile.bio ? escapeHtml(profile.bio) : "Leitor(a) participante do Clube de Resenhas."}
+          <p class="profile-bio-text">
+            ${profile.bio ? escapeHtml(profile.bio) : escapeHtml(defaultBioText)}
           </p>
           ${profilePills.length ? `<div class="profile-meta-pills">${profilePills.join("")}</div>` : ""}
         </div>
       </div>
-      <div class="detail-stats" style="margin-top:0; padding-top:0; border-top:none;">
-        <div class="stat-box">
-          <div class="stat-label">Leituras pessoais</div>
+
+      <div class="profile-stats-grid">
+        <div class="profile-stat-card">
+          <div class="stat-label">Livros lidos</div>
           <div class="stat-value">${personalBooks.length}</div>
+          <div class="profile-stat-sub">${booksThisYear} em ${currentYear}</div>
         </div>
-        <div class="stat-box">
+        <div class="profile-stat-card">
           <div class="stat-label">Páginas lidas</div>
-          <div class="stat-value">${totalPersonalPages}</div>
+          <div class="stat-value">${totalPersonalPages.toLocaleString("pt-BR")}</div>
+          <div class="profile-stat-sub">${avgPagesPerBook ? `~${avgPagesPerBook.toLocaleString("pt-BR")} pág./livro` : "sem páginas"}</div>
         </div>
-        <div class="stat-box">
-          <div class="stat-label">Avaliações no clube</div>
-          <div class="stat-value">${userRatings.length}</div>
+        <div class="profile-stat-card">
+          <div class="stat-label">Sequência da meta</div>
+          <div class="stat-value">🔥 ${goalStreak}d</div>
+          <div class="profile-stat-sub">${completedDaysThisMonth} ${completedDaysThisMonth === 1 ? "dia" : "dias"} no mês</div>
         </div>
-        <div class="stat-box">
-          <div class="stat-label">Média no clube</div>
-          <div class="stat-value">${avgGiven}</div>
+        <div class="profile-stat-card">
+          <div class="stat-label">Gênero mais lido</div>
+          <div class="stat-value is-text">${topGenreEntry ? escapeHtml(topGenreEntry[0]) : "—"}</div>
+          <div class="profile-stat-sub">${topGenreEntry ? `${topGenreEntry[1]} ${topGenreEntry[1] === 1 ? "livro" : "livros"}` : "sem registros"}</div>
+        </div>
+        <div class="profile-stat-card">
+          <div class="stat-label">Ritmo (${currentYear})</div>
+          <div class="stat-value is-compact">${pagesPerMonth.toLocaleString("pt-BR")} <span class="profile-stat-unit">pág/mês</span></div>
+          <div class="profile-stat-sub">${booksPerMonth} liv/mês</div>
+        </div>
+        <div class="profile-stat-card">
+          <div class="stat-label">Clube</div>
+          <div class="stat-value">${userRatings.length} <span class="profile-stat-unit">${userRatings.length === 1 ? "nota" : "notas"}</span></div>
+          <div class="profile-stat-sub">${userReviewsCount} ${userReviewsCount === 1 ? "resenha" : "resenhas"}</div>
         </div>
       </div>
+
+      ${(() => {
+        const earnedCoins = getUserEarnedCoins(profile.id);
+        const featuredCoins = getUserFeaturedCoins(profile.id);
+        return `
+          <div class="profile-coins-inline" id="btnOpenCoinsModal" role="button" tabindex="0" aria-label="Abrir todos os colecionáveis">
+            <div class="profile-coins-header">
+              <div class="profile-coins-title-wrap">
+                <h2 class="profile-coins-title">Colecionáveis</h2>
+                <span class="profile-coins-count">${earnedCoins.length} ${earnedCoins.length === 1 ? "item" : "itens"}</span>
+              </div>
+              <div style="display:flex; align-items:center; gap:0.55rem;">
+                ${
+                  isOwnProfile && earnedCoins.length
+                    ? `<button type="button" class="btn btn-outline btn-sm" id="btnEditCoinsShowcase">Editar destaques</button>`
+                    : ""
+                }
+                <span class="profile-coins-cta">Ver todos →</span>
+              </div>
+            </div>
+            ${
+              featuredCoins.length
+                ? `
+                  <div class="coins-showcase-row">
+                    ${featuredCoins
+                      .map(
+                        (cb, idx) => `
+                          <div class="coin-showcase-item ${idx === 0 ? "is-primary" : ""}" title="${escapeHtml(getCoinTooltipPlain(cb))}">
+                            ${renderCoinVisual(cb)}
+                            ${getCoinTooltipHtml(cb)}
+                          </div>
+                        `
+                      )
+                      .join("")}
+                  </div>
+                `
+                : `<p style="font-size:0.84rem; color:var(--ink-muted); margin:0;">${
+                    isOwnProfile
+                      ? "Nenhum colecionável conquistado ainda. Clique em Participar no livro em destaque do Clube 2027!"
+                      : `${escapeHtml(profile.display_name)} ainda não conquistou colecionáveis no clube.`
+                  }</p>`
+            }
+          </div>
+        `;
+      })()}
     </section>
     ${renderProfileGoalsCalendar(profile, isOwnProfile)}
     </div>
-
-    ${(() => {
-      const earnedCoins = getUserEarnedCoins(profile.id);
-      const featuredCoins = getUserFeaturedCoins(profile.id);
-      return `
-        <section class="profile-coins-card" id="btnOpenCoinsModal" role="button" tabindex="0" aria-label="Abrir todos os colecionáveis">
-          <div class="profile-coins-header">
-            <div class="profile-coins-title-wrap">
-              <h2 class="profile-coins-title">Colecionáveis</h2>
-              <span class="profile-coins-count">${earnedCoins.length} ${earnedCoins.length === 1 ? "item" : "itens"}</span>
-            </div>
-            <div style="display:flex; align-items:center; gap:0.55rem;">
-              ${
-                isOwnProfile && earnedCoins.length
-                  ? `<button type="button" class="btn btn-outline btn-sm" id="btnEditCoinsShowcase">Editar destaques</button>`
-                  : ""
-              }
-              <span class="profile-coins-cta">Ver todos →</span>
-            </div>
-          </div>
-          ${
-            featuredCoins.length
-              ? `
-                <div class="coins-showcase-row">
-                  ${featuredCoins
-                    .map(
-                      (cb, idx) => `
-                        <div class="coin-showcase-item ${idx === 0 ? "is-primary" : ""}" title="${escapeHtml(getCoinTooltipPlain(cb))}">
-                          ${renderCoinVisual(cb)}
-                          ${getCoinTooltipHtml(cb)}
-                        </div>
-                      `
-                    )
-                    .join("")}
-                </div>
-              `
-              : `<p style="font-size:0.86rem; color:var(--ink-muted); margin:0;">${
-                  isOwnProfile
-                    ? "Nenhum colecionável conquistado ainda. Clique em Participar no livro em destaque do Clube 2027!"
-                    : `${escapeHtml(profile.display_name)} ainda não conquistou colecionáveis no clube.`
-                }</p>`
-          }
-        </section>
-      `;
-    })()}
 
     <section style="margin-bottom:2rem;">
       <div class="section-header-row">
