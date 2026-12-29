@@ -705,7 +705,10 @@ function renderProfile() {
 
   app.innerHTML = `
     <div class="back-row">
-      <button type="button" class="btn btn-outline btn-sm" id="btnBackFromProfile">← Voltar à estante do clube</button>
+      <div style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
+        <button type="button" class="btn btn-outline btn-sm" id="btnBackFromProfile">← Voltar à estante do clube</button>
+        <button type="button" class="btn btn-outline btn-sm" id="btnCopyProfileLink" title="Copiar link direto deste perfil">🔗 Copiar link</button>
+      </div>
       <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
         ${(() => {
           const claimable = isOwnProfile ? getUserClaimableMissionsCount(profile.id) : 0;
@@ -819,6 +822,13 @@ function renderProfile() {
     state.view = "catalog";
     render();
   });
+
+  const copyProfileLinkBtn = document.getElementById("btnCopyProfileLink");
+  if (copyProfileLinkBtn) {
+    copyProfileLinkBtn.addEventListener("click", () => {
+      copyShareLink(buildShareUrl({ perfil: profile.id }), "Link direto do perfil copiado!");
+    });
+  }
 
   const openMissionsBtn = document.getElementById("btnOpenMissionsDrawer");
   if (openMissionsBtn) openMissionsBtn.addEventListener("click", () => openMissionsDrawer(profile.id));
